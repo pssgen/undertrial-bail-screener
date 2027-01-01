@@ -3,7 +3,7 @@
 Only open, machine-readable sources are queried here. Filtering happens on this computer, so the name is not sent anywhere.
 Sources behind a CAPTCHA are never automated: the app opens the official page and the user brings the result back.
 """
-import re, threading, urllib.error, urllib.request
+import re, urllib.error, urllib.request
 from datetime import date
 from functools import lru_cache
 from .engine import fmt, parse_date
@@ -16,6 +16,8 @@ COURTS = {"9_13": "Allahabad", "28_2": "Andhra Pradesh", "27_1": "Bombay", "19_1
           "29_3": "Karnataka", "32_4": "Kerala", "23_23": "Madhya Pradesh", "33_10": "Madras", "14_25": "Manipur", "17_21": "Meghalaya",
           "21_11": "Orissa", "10_8": "Patna", "3_22": "Punjab & Haryana", "8_9": "Rajasthan", "11_24": "Sikkim", "36_29": "Telangana",
           "16_20": "Tripura", "5_15": "Uttarakhand"}
+# Most useful first for each kind of search; the app folds away the rest.
+FIRST = dict(name=["ecourts", "hcservices"], fir=["ecourts", "police"], case=["ecourts", "hcservices"], cnr=["ecourts", "hcservices"])
 # Pages a person has to use themselves. `why` is shown in the app.
 MANUAL = [
     dict(id="ecourts", label="eCourts: district and trial courts", url="https://services.ecourts.gov.in/ecourtindia_v6/", why="Needs a CAPTCHA", by=["name", "fir", "case", "cnr"],
@@ -34,7 +36,6 @@ SOURCES = {m["id"]: m for m in MANUAL} | {"upload": dict(id="upload", label="A p
 
 CRIMINAL = re.compile(r"bail|\bcrl|\bcrm|\bcri\b|\bcr\b|crim|\bmcrc|\bblapl|\babli?apl|\bbla\b|\baba?\b/|\bba/|\bcrr|\bcra\b|\bcrwp|\bhabeas|\bhcp\b|\ba482|\b482|528 bnss|\bndps|narcotic|enforcement|central bureau of inv|\bcbi\b|\bnia\b|police|s\.?h\.?o\b", re.I)
 PROTECTED = re.compile(r"juvenile|\bjcl\b|\bccl\b|conflict with (?:the )?law|\bminor\b|victim|prosecutrix|survivor|\bx{3,}\b|guardian", re.I)
-_busy = threading.Semaphore(1)
 
 
 class SearchError(Exception):
@@ -54,20 +55,26 @@ def _files(base, year, today):
 _conn = None
 
 
-def _query(files, where, params, cols):
+def _query(files, where, params, cols, job):
     """One connection is kept open, so file layouts read by an earlier search are not fetched again."""
     global _conn
     import duckdb
     try:
         if _conn is None:
             c = duckdb.connect()
-            c.execute("install httpfs; load httpfs; set enable_progress_bar=false; set http_timeout=30; set threads=8; set enable_http_metadata_cache=true")
+            c.execute("install httpfs; load httpfs; set enable_progress_bar=false; set http_timeout=30; set threads=8; set memory_limit='1GB'; set enable_http_metadata_cache=true")
             _conn = c
-        cur = _conn.cursor().execute(f"select {cols} from read_parquet(?, union_by_name=true) where {where} limit 400", [files, *params])
+        job["cursor"] = _conn.cursor()
+        if "{withheld}" in where:
+            has = {d[0] for d in job["cursor"].execute("describe select * from read_parquet(?, union_by_name=true)", [files]).fetchall()}
+            # some courts' files have no such column; the publisher's list names the orders to leave out instead
+            where = where.replace("{withheld}", "withheld is not true" if "withheld" in has else f"(cnr is null or cnr not in (select cnr from read_parquet('{HC}metadata/withheld/withheld.parquet') where cnr is not null))")
+        cur = job["cursor"].execute(f"select {cols} from read_parquet(?, union_by_name=true) where {where} limit 400", [files, *params])
         names = [d[0] for d in cur.description]
         return [dict(zip(names, r)) for r in cur.fetchall()]
     except duckdb.Error as e:
-        _conn = None
+        if not job["cancel"]:
+            _conn = None
         raise SearchError("The court records service stopped responding. Try again, or choose one court and fewer years.") from e
 
 
@@ -141,37 +148,82 @@ def tidy(rows, source, q, by):
     return sorted(out.values(), key=lambda x: (phrase not in x["title"].lower(), -int(x["latest"].replace("-", "") or 0))), left
 
 
-def run(source, by, q, court="", years=3):
-    """-> dict(results, left_out, searched) for one source"""
-    where, params = terms(by, q)
-    now = date.today().year
-    first = now - max(1, min(int(years), 12)) + 1
-    if by in ("case", "cnr"):   # an order cannot be older than the year the case was filed
-        first = max(first if years else 0, 0)
-        filed = int(re.search(r"((?:19|20)\d{2})\D*$", re.sub(r"[\s-]+$", "", q))[1]) if re.search(r"((?:19|20)\d{2})\D*$", q) else first
-        first = max(min(filed, now), now - 11)
-    span_ = list(range(first, now + 1))
-    if not _busy.acquire(timeout=240):
-        raise SearchError("Another search is still running. Try again when it finishes.")
+JOBS = {}   # search id -> dict(done, total, now, cancel, cursor), so the page can show progress and stop a search
+
+
+def progress(job):
+    j = JOBS.get(job)
+    return dict(done=j["done"], total=j["total"], now=j["now"]) if j else dict(done=0, total=0, now="")
+
+
+def cancel(job):
+    j = JOBS.get(job)
+    if j:
+        j["cancel"] = True
+        if j["cursor"]:
+            j["cursor"].interrupt()
+
+
+def years_back(d, n):
     try:
+        return d.replace(year=d.year - n)
+    except ValueError:
+        return d.replace(year=d.year - n, day=28)
+
+
+def run(source, by, q, court="", years=3, job=""):
+    """-> dict(results, left_out, searched, ...) for one source. Courts are read one at a time, so a search can be stopped
+    or lose one court and still return what it found."""
+    where, params = terms(by, q)
+    if court and court not in COURTS:
+        raise SearchError("Choose a High Court from the list.")
+    today = date.today()
+    start = years_back(today, max(1, min(int(years), 12)))   # rolling: 1 means the last 12 months
+    if by in ("case", "cnr"):   # an order cannot be older than the year the case was filed
+        filed = int(re.findall(r"(?:19|20)\d{2}(?!\d)", re.sub(r"[\s-]+$", "", q))[-1])
+        start = max(date(min(filed, today.year), 1, 1), years_back(today, 12))
+    base = HC if source == "hc" else SC
+    j = JOBS[job] = dict(done=0, total=0, now="", cancel=False, cursor=None) if job else dict(done=0, total=0, now="", cancel=False, cursor=None)
+    rows, failed, done = [], [], []
+    try:
+        files = [base + f for y in range(start.year, today.year + 1) for f in _files(base, y, today)]
         if source == "hc":
-            if court and court not in COURTS:
-                raise SearchError("Choose a High Court from the list.")
-            files = [HC + f for y in span_ for f in _files(HC, y, date.today()) if not court or f"/court={court}/" in f]
-            # withheld orders are dropped in the query itself
+            where += " and {withheld} and (decision_date is null or decision_date >= ?)"   # withheld orders never leave the query
+            params = [*params, start]
             cols = "title, cnr, decision_date, court_code as court, judge, disposal_nature, date_of_registration"
-            rows = _query(files, where + " and withheld is not true", params, cols) if files else []
-            for r in rows:
-                r["court"] = str(r["court"] or "").replace("~", "_")
-            name = f"{COURTS[court]} High Court" if court else "all 25 High Courts"
+            groups = {c: [f for f in files if f"/court={c}/" in f] for c in ([court] if court else COURTS)}
         else:
-            files = [SC + f for y in span_ for f in _files(SC, y, date.today())]
-            rows = _query(files, where, params, "title, cnr, decision_date, judge, disposal_nature, case_id") if files else []
-            name = "Supreme Court reported judgments"
+            cols, groups = "title, cnr, decision_date, judge, disposal_nature, case_id", {"": files}
+        groups = {c: f for c, f in groups.items() if f}
+        j["total"] = len(groups)
+        for c, f in groups.items():
+            if j["cancel"]:
+                break
+            j["now"] = COURTS.get(c, "")
+            try:
+                got = _query(f, where, params, cols, j)
+            except SearchError:
+                if j["cancel"]:
+                    break
+                if len(groups) == 1:
+                    raise
+                failed.append(COURTS[c])
+                if len(failed) >= 3 and not done:
+                    raise
+            else:
+                for r in got:
+                    r["court"] = c
+                rows += got
+                done.append(c)
+            j["done"] += 1
     finally:
-        _busy.release()
+        JOBS.pop(job, None)
+    if source == "sc":   # this dataset keeps its dates as text
+        rows = [r for r in rows if not _day(r["decision_date"]) or _day(r["decision_date"]) >= start.isoformat()]
+    name = "Supreme Court reported judgments" if source == "sc" else f"{COURTS[court]} High Court" if court else "all 25 High Courts" if len(done) == len(COURTS) else f"{len(done)} of {len(COURTS)} High Courts"
     results, left = tidy(rows, source, q, by)
-    return dict(results=results[:60], more=max(0, len(results) - 60), capped=len(rows) >= 400, left_out=left, searched=f"{name}, {first} to {now}")
+    return dict(results=results[:60], more=max(0, len(results) - 60), capped=len(rows) >= 400, left_out=left, failed=failed, stopped=j["cancel"],
+                searched=f"{name}, orders from {fmt(start)} to {fmt(today)}")
 
 
 def as_case(name, results):

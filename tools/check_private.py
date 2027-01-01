@@ -1,6 +1,7 @@
 """Stop case papers and keys reaching the public repository. Checks every tracked or staged file."""
-import re, subprocess, sys
+import os, re, subprocess, sys
 files = subprocess.run(["git", "ls-files", "-c", "-o", "--exclude-standard"], capture_output=True, text=True, check=True).stdout.split("\n")
+files = [f for f in files if os.path.isfile(f)]
 OK = {"samples/chargesheet.pdf", "samples/chargesheet.txt", "samples/ecourts-page.txt", "samples/register.csv"}
 bad = [f for f in files if f and f not in OK and (re.search(r"\.(pdf|docx?|csv|png|jpe?g|webp|gif|parquet|env|pem|key|gguf)$|(^|/)\.env|case-data|settings\.json$|cases\.json$", f, re.I) or f.startswith("samples/"))]
 for f in files:

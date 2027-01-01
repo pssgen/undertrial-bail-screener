@@ -1,22 +1,60 @@
-import { useState } from "react"
-import { SearchIcon, X } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
+import { ChevronDown, SearchIcon, X } from "lucide-react"
 import { Link, Problem } from "@/components/bits"
 import { Button, buttonVariants } from "@/components/ui/button"
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import { Progress, ProgressLabel, ProgressValue } from "@/components/ui/progress"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
-import { day, message, post, type CourtRecord, type Found, type Sources } from "@/lib/api"
+import { day, get, message, post, type CourtRecord, type Found, type Manual, type Progress as Done, type Sources } from "@/lib/api"
 
 const BY = { name: "Name", fir: "FIR number", case: "Case number", cnr: "CNR" }
 const HINT = { name: "Full name of the arrested person", fir: "412/2025", case: "4657/2024", cnr: "16 letters and digits" }
 type By = keyof typeof BY
-type State = { busy: boolean; error?: string; found?: Found }
+type State = { busy: boolean; job?: string; stopping?: boolean; error?: string; found?: Found }
 const SOURCE = { hc: "High Court records", sc: "Supreme Court records" }
 type Src = keyof typeof SOURCE
+
+function Busy({ job, all, stopping, onStop }: { job: string; all: boolean; stopping?: boolean; onStop: () => void }) {
+  const [p, setP] = useState<Done | null>(null)
+  useEffect(() => {
+    if (!all) return
+    const t = setInterval(() => get<Done>("/api/search/progress?job=" + job).then((x) => x.total && setP(x)).catch(() => {}), 1000)
+    return () => clearInterval(t)
+  }, [job, all])
+  return (
+    <>
+      {all && p ? (
+        <Progress value={(100 * p.done) / p.total}>
+          <ProgressLabel className="font-normal">{p.now ? `Searching ${p.now}` : "Searching"}</ProgressLabel>
+          <ProgressValue>{() => `${p.done} of ${p.total} High Courts`}</ProgressValue>
+        </Progress>
+      ) : <Skeleton className="h-20 w-full rounded-lg" />}
+      <Button className="self-start" variant="outline" size="sm" disabled={stopping} onClick={onStop}>{stopping ? "Stopping" : "Stop search"}</Button>
+    </>
+  )
+}
+
+function ManualList({ items, onDocument }: { items: Manual[]; onDocument: (id: string) => void }) {
+  return (
+    <ItemGroup className="gap-2">
+      {items.map((m) => (
+        <Item key={m.id} variant="outline">
+          <ItemContent className="min-w-0 basis-60"><ItemTitle>{m.label}</ItemTitle><ItemDescription className="line-clamp-none">{m.why}. {m.how}</ItemDescription></ItemContent>
+          <ItemActions>
+            <a className={buttonVariants({ variant: "outline", size: "sm" })} href={m.url} target="_blank" rel="noreferrer">Open</a>
+            <Button variant="secondary" size="sm" onClick={() => onDocument(m.id)}>Add result</Button>
+          </ItemActions>
+        </Item>
+      ))}
+    </ItemGroup>
+  )
+}
 
 export function Search({ sources, into, onActive, onScreened, onDocument }: {
   sources: Sources; into?: { id: string; name: string }; onActive?: (a: boolean) => void; onScreened: (id: string) => void; onDocument: (source: string) => void
@@ -32,12 +70,19 @@ export function Search({ sources, into, onActive, onScreened, onDocument }: {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState("")
 
+  const jobs = useRef<string[]>([])
+  const stop = (job: string) => post("/api/search/cancel", { job }).catch(() => {})
+  useEffect(() => { const j = jobs; return () => j.current.forEach(stop) }, [])
+
   async function one(source: Src, b: By, text: string) {
-    setState((s) => ({ ...s, [source]: { busy: true } }))
+    const job = crypto.randomUUID()
+    jobs.current.push(job)
+    setState((s) => ({ ...s, [source]: { busy: true, job } }))
     try {
-      const found = await post<Found>("/api/search", { source, by: b, q: text, court, years: +years })
-      setState((s) => ({ ...s, [source]: { busy: false, found } }))
-    } catch (e) { setState((s) => ({ ...s, [source]: { busy: false, error: message(e) } })) }
+      const found = await post<Found>("/api/search", { source, by: b, q: text, court, years: +years, job })
+      setState((s) => (s[source]?.job === job ? { ...s, [source]: { busy: false, job, found } } : s))
+    } catch (e) { setState((s) => (s[source]?.job === job ? { ...s, [source]: { busy: false, job, error: message(e) } } : s)) }
+    jobs.current = jobs.current.filter((x) => x !== job)
   }
   function go(e: React.FormEvent) {
     e.preventDefault()
@@ -45,7 +90,7 @@ export function Search({ sources, into, onActive, onScreened, onDocument }: {
     setDone({ by, q }); setPicked([]); setError(""); setState({}); setName(into?.name ?? (by === "name" ? q.trim() : "")); onActive?.(true)
     if (by !== "fir") (["hc", "sc"] as Src[]).forEach((s) => one(s, by, q))
   }
-  function clear() { setDone(null); setState({}); setPicked([]); setQ(""); onActive?.(false) }
+  function clear() { jobs.current.forEach(stop); setDone(null); setState({}); setPicked([]); setQ(""); onActive?.(false) }
   function toggle(r: CourtRecord, on: boolean) {
     const next = on ? [...picked, r] : picked.filter((x) => x.id !== r.id)
     setPicked(next)
@@ -57,6 +102,9 @@ export function Search({ sources, into, onActive, onScreened, onDocument }: {
     setSaving(false)
   }
   const busy = Object.values(state).some((s) => s?.busy)
+  const manual = done ? sources.manual.filter((m) => m.by.includes(done.by)) : []
+  const lead = done ? sources.first[done.by].flatMap((i) => manual.filter((m) => m.id === i)) : []
+  const others = manual.filter((m) => !lead.includes(m))
   return (
     <div className="flex flex-col gap-6">
       <form onSubmit={go} className="grid gap-3 sm:grid-cols-[9.5rem_1fr_auto]" role="search">
@@ -73,7 +121,7 @@ export function Search({ sources, into, onActive, onScreened, onDocument }: {
             </NativeSelect>
             {by === "name" && (
               <NativeSelect size="sm" aria-label="Years to search" value={years} onChange={(e) => setYears(e.target.value)}>
-                {[1, 3, 5, 10].map((y) => <NativeSelectOption key={y} value={String(y)}>{y === 1 ? "This year" : `Last ${y} years`}</NativeSelectOption>)}
+                {[1, 3, 5, 10].map((y) => <NativeSelectOption key={y} value={String(y)}>{y === 1 ? "Last 12 months" : `Last ${y} years`}</NativeSelectOption>)}
               </NativeSelect>
             )}
           </div>
@@ -95,12 +143,13 @@ export function Search({ sources, into, onActive, onScreened, onDocument }: {
                 <div>
                   <h3 className="font-medium">{SOURCE[s]}</h3>
                   <p className="text-sm text-muted-foreground" role="status">
-                    {st.busy ? (court || s === "sc" ? "Searching. Usually under half a minute." : "Searching every High Court. This can take a few minutes.") : f ? `Searched ${f.searched}.` : "Not searched."}
+                    {st.busy ? (court || s === "sc" ? "Searching. Usually under half a minute." : "Searching every High Court. This usually takes one to two minutes.") : f ? `${f.stopped ? "Stopped. " : ""}Searched ${f.searched}.` : "Not searched."}
                   </p>
                 </div>
-                {st.busy && [0, 1].map((i) => <Skeleton key={i} className="h-20 w-full rounded-lg" />)}
+                {st.busy && <Busy job={st.job!} all={s === "hc" && !court} stopping={st.stopping} onStop={() => { stop(st.job!); setState((x) => ({ ...x, [s]: { ...x[s]!, stopping: true } })) }} />}
+                {f && f.failed.length > 0 && <Problem>Could not search {f.failed.join(", ")}. Choose that court and try again.</Problem>}
                 {st.error && <><Problem>{st.error}</Problem><Button className="self-start" variant="outline" size="sm" onClick={() => one(s, done.by, done.q)}>Try again</Button></>}
-                {f && !f.results.length && <p className="text-sm">No matching {s === "hc" ? "criminal case" : "judgment"} found here. Many cases never reach this court, so check the official pages below.</p>}
+                {f && !f.results.length && !f.stopped && <p className="text-sm">No matching {s === "hc" ? "criminal case" : "judgment"} found here. Many cases never reach this court, so check the official pages below.</p>}
                 {f && f.results.length > 0 && (
                   <ItemGroup className="gap-2">
                     {f.results.map((r) => {
@@ -148,17 +197,13 @@ export function Search({ sources, into, onActive, onScreened, onDocument }: {
               <h3 className="font-medium">Not searched: open these yourself</h3>
               <p className="text-sm text-muted-foreground">{done.by === "fir" ? "FIR numbers are not in the open court records. " : ""}These official and published sources cannot be searched from here. Open one, then bring back what you find.</p>
             </div>
-            <ItemGroup className="gap-2">
-              {sources.manual.filter((m) => m.by.includes(done.by)).map((m) => (
-                <Item key={m.id} variant="outline">
-                  <ItemContent className="min-w-0 basis-60"><ItemTitle>{m.label}</ItemTitle><ItemDescription className="line-clamp-none">{m.why}. {m.how}</ItemDescription></ItemContent>
-                  <ItemActions>
-                    <a className={buttonVariants({ variant: "outline", size: "sm" })} href={m.url} target="_blank" rel="noreferrer">Open</a>
-                    <Button variant="secondary" size="sm" onClick={() => onDocument(m.id)}>Add result</Button>
-                  </ItemActions>
-                </Item>
-              ))}
-            </ItemGroup>
+            <ManualList items={lead} onDocument={onDocument} />
+            {others.length > 0 && (
+              <Collapsible>
+                <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="-ml-2" />}><ChevronDown />More sources ({others.length})</CollapsibleTrigger>
+                <CollapsibleContent className="pt-2"><ManualList items={others} onDocument={onDocument} /></CollapsibleContent>
+              </Collapsible>
+            )}
           </section>
         </div>
       )}

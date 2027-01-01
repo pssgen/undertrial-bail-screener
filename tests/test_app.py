@@ -201,3 +201,23 @@ def test_evidence_stays_with_the_value_it_supports(tmp_path):
     s.edit(cid, {"sections": "303(2) BNS"})
     s.add(cases(sheet())[0], cid)
     assert s.cases[cid]["evidence"]["sections"]["source"] == "Entered by you" and s.cases[cid]["conflicts"]["sections"]
+
+
+def test_two_copies_share_saved_cases_instead_of_overwriting(tmp_path):
+    a, b = store(tmp_path), store(tmp_path)
+    a.add(dict(name="First"))
+    a.save()
+    b.refresh()
+    b.add(dict(name="Second"))
+    b.save()
+    a.refresh()
+    assert {c["name"] for c in a.cases.values()} == {"First", "Second"}
+
+
+def test_a_port_in_use_is_refused():
+    one = server.Server(("127.0.0.1", 0), None)
+    try:
+        with pytest.raises(OSError):
+            server.Server(("127.0.0.1", one.server_port), None)
+    finally:
+        one.server_close()

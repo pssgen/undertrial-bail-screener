@@ -29,13 +29,25 @@ def same_value(field, a, b):
 class Store:
     def __init__(self, path):
         self.path = pathlib.Path(path)
-        self.cases = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
+        self.cases, self.seen = {}, None
+        self.refresh()
+
+    def _stamp(self):
+        return self.path.stat().st_mtime_ns if self.path.exists() else None
+
+    def refresh(self):
+        """Pick up changes another copy of the app saved, so neither overwrites the other."""
+        with LOCK:
+            if self._stamp() != self.seen:
+                self.cases = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
+                self.seen = self._stamp()
 
     def save(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.cases, indent=1, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, self.path)
+        self.seen = self._stamp()
 
     def match(self, new):
         """Same person in the same case: name, FIR number and police station must all agree."""

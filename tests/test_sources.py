@@ -48,6 +48,55 @@ def test_case_number_and_cnr(records):
     assert len(search.run("hc", "cnr", "EXHC01-000012-2026")["results"]) == 1
 
 
+def test_twelve_months_is_rolling_not_the_calendar_year(monkeypatch):
+    class Day(date):
+        @classmethod
+        def today(cls): return cls(2027, 1, 1)
+    monkeypatch.setattr(search, "date", Day)
+    years = []
+    monkeypatch.setattr(search, "_files", lambda b, y, d: years.append(y) or [])
+    assert "01 Jan 2026 to 01 Jan 2027" in search.run("hc", "name", "ravi testwala", "", 1)["searched"] and years == [2026, 2027]
+
+
+def many(monkeypatch, query):
+    monkeypatch.setattr(search, "_files", lambda b, y, d: [f"/court={c}/x.parquet" for c in search.COURTS] if y == Y else [])
+    monkeypatch.setattr(search, "_query", query)
+
+
+def test_one_failed_court_is_named_and_the_rest_kept(monkeypatch):
+    def query(files, where, params, cols, job):
+        if "/court=27_1/" in files[0]:
+            raise search.SearchError("down")
+        return [dict(title="BA/1/2026 of RAVI TESTWALA Vs STATE", cnr="C" + files[0])] if "/court=7_26/" in files[0] else []
+    many(monkeypatch, query)
+    r = search.run("hc", "name", "ravi testwala")
+    assert r["failed"] == ["Bombay"] and r["results"][0]["court"] == "Delhi High Court" and "24 of 25" in r["searched"]
+
+
+def test_progress_and_stop_keep_what_was_found(monkeypatch):
+    seen = []
+
+    def query(files, where, params, cols, job):
+        seen.append(search.progress("j1"))
+        if len(seen) == 3:
+            search.cancel("j1")
+        return []
+    many(monkeypatch, query)
+    r = search.run("hc", "name", "ravi testwala", job="j1")
+    assert r["stopped"] and len(seen) == 3 and seen[2]["done"] == 2 and seen[2]["total"] == 25 and "3 of 25" in r["searched"] and not search.JOBS
+
+
+def test_files_without_a_withheld_column_use_the_published_list(tmp_path, monkeypatch):
+    monkeypatch.setattr(search, "HC", tmp_path.as_posix() + "/")
+    monkeypatch.setattr(search, "_conn", duckdb.connect())
+    (tmp_path / "metadata/withheld").mkdir(parents=True)
+    c = duckdb.connect()
+    c.execute(f"copy (select 'B' cnr) to '{(tmp_path / 'metadata/withheld/withheld.parquet').as_posix()}' (format parquet)")
+    f = (tmp_path / "old.parquet").as_posix()
+    c.execute(f"copy (select unnest(['A','B']) cnr, 'x' title) to '{f}' (format parquet)")
+    assert search._query([f], "{withheld}", [], "cnr", dict(cancel=False)) == [dict(cnr="A")]
+
+
 @pytest.mark.parametrize("by,q,say", [("name", "a", "three letters"), ("case", "4657", "year"), ("cnr", "123", "16"), ("fir", "1/2025", "official pages")])
 def test_bad_queries_are_explained(by, q, say):
     with pytest.raises(search.SearchError, match=say):

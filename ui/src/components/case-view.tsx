@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { ArrowLeft, ChevronDown, Download, FilePlus, MoreHorizontal, Trash2 } from "lucide-react"
+import { ArrowLeft, ChevronDown, Download, FilePlus, MoreHorizontal, Pencil, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { FactInput, Link, Problem, StatusBadge } from "@/components/bits"
 import { Search } from "@/components/search"
@@ -9,10 +9,10 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Field, FieldLabel } from "@/components/ui/field"
-import { Separator } from "@/components/ui/separator"
 import { Spinner } from "@/components/ui/spinner"
-import { CAN_DRAFT, day, LABELS, message, post, type Finding, type Row, type Sources } from "@/lib/api"
+import { CAN_DRAFT, day, LABELS, message, post, YES_NO, type Finding, type Row, type Sources } from "@/lib/api"
 
+const DECIDES = ["sections", "arrest_date", "remand_date", "out_of_custody", "chargesheet_filed", "chargesheet_date", "prior_conviction", "other_cases", "accused_delay_days", "bail_granted_date", "lawyer_max"]
 const ASK = ["name", "sections", "arrest_date", "remand_date", "chargesheet_filed", "chargesheet_date", "prior_conviction", "other_cases"]
 
 function Bullets({ title, items }: { title: string; items: string[] }) {
@@ -74,6 +74,49 @@ export function CaseView({ row, fields, statuses, asOf, sources, onBack, onChang
     try { await post(`/api/cases/${c.id}`, ch); await onChanged(); setDraft({}); setEditing("") } catch (e) { setError(message(e)) }
     setBusy(false)
   }
+  // facts that decide the result, or need attention, stay in view; the rest fold away
+  const needsLook = (f: string) => !!c.conflicts?.[f] || unconfirmed.includes(f) || !!c.evidence?.[f]?.problem
+  const used = filled.filter((f) => DECIDES.includes(f) || needsLook(f))
+  const other = filled.filter((f) => !used.includes(f))
+  // the commonest source is named once at the top; a row shows its own only when it differs
+  const src = (f: string) => { const e = c.evidence?.[f]; return e?.source ? JSON.stringify([e.source, e.url ?? "", e.date ?? ""]) : c.source === "register" ? JSON.stringify(["Imported jail register", "", ""]) : "" }
+  const tally = filled.map(src).filter(Boolean)
+  const main = tally.sort((x, y) => tally.filter((t) => t === y).length - tally.filter((t) => t === x).length)[0] ?? ""
+  const source = (s: string) => { const [label, url, date] = JSON.parse(s); return <><Link href={url}>{label}</Link>{date && `, ${day(date)}`}</> }
+  const plain = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "")
+  const factRow = (f: string) => {
+    const ev = c.evidence?.[f], cf = c.conflicts?.[f], v = YES_NO.includes(f) ? { yes: "Yes", no: "No" }[c[f]?.toLowerCase()] ?? c[f] : c[f]
+    const quote = ev?.quote && !plain(ev.quote).endsWith(plain(c[f] ?? "")) || ev?.problem ? ev?.quote : ""
+    return (
+      <div key={f} className="grid grid-cols-[1fr_auto] items-start gap-x-3 gap-y-0.5 border-b py-2 text-sm last:border-b-0 sm:grid-cols-[11rem_1fr_auto]">
+        <div className="text-muted-foreground max-sm:col-span-2 sm:py-1">{LABELS[f]}</div>
+        <div className="min-w-0 sm:py-1">
+          {editing === f ? (
+            <form className="flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); save({ [f]: value }) }}>
+              <div className="min-w-40 flex-1"><FactInput id={"e-" + f} field={f} value={value} onChange={setValue} /></div>
+              <Button type="submit" disabled={busy}>Save</Button>
+              <Button type="button" variant="ghost" onClick={() => setEditing("")}>Cancel</Button>
+            </form>
+          ) : <div className="font-medium break-words">{v || "Not known"}</div>}
+          {cf && (
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <span>The records disagree. Use:</span>
+              {cf.map((x) => <Button key={x} size="sm" variant="outline" disabled={busy} onClick={() => save({ [f]: x })}>{x}</Button>)}
+            </div>
+          )}
+          {quote && <div className="break-words text-muted-foreground">“{quote}”{ev?.page ? `, page ${ev.page}` : ""}</div>}
+          {ev?.problem && <div>{ev.rejected ? `Read as “${ev.rejected}” but not used: ` : "Check: "}{ev.problem}.</div>}
+          {src(f) && src(f) !== main && <div className="text-muted-foreground">{source(src(f))}</div>}
+        </div>
+        {editing !== f && (
+          <div className="flex items-center gap-1">
+            {unconfirmed.includes(f) && <Button size="sm" variant="secondary" disabled={busy} onClick={() => save({ [f]: c[f] })}>Confirm</Button>}
+            <Button size="icon-sm" variant="ghost" aria-label={`Edit ${LABELS[f]}`} onClick={() => { setEditing(f); setValue(c[f] ?? "") }}><Pencil /></Button>
+          </div>
+        )}
+      </div>
+    )
+  }
   const form = (list: string[]) => (
     <form onSubmit={(e) => { e.preventDefault(); save(Object.fromEntries(Object.entries(draft).filter(([, v]) => v))) }} className="flex flex-col gap-4">
       <div className="grid gap-4 sm:grid-cols-2">
@@ -119,46 +162,20 @@ export function CaseView({ row, fields, statuses, asOf, sources, onBack, onChang
       <Card>
         <CardHeader>
           <CardTitle>Facts and sources</CardTitle>
-          {unconfirmed.length > 0 && <CardDescription>Compare each marked fact with its source, then confirm it.</CardDescription>}
+          <CardDescription>
+            {main && <>{tally.every((t) => t === main) ? "All from " : "From "}{source(main)}{tally.every((t) => t === main) ? "." : ", unless noted."} </>}
+            {unconfirmed.length > 0 && "Compare each marked fact with its source, then confirm it."}
+          </CardDescription>
           {unconfirmed.length > 1 && <CardAction><Button size="sm" variant="outline" disabled={busy} onClick={() => save(Object.fromEntries(unconfirmed.map((f) => [f, c[f]])))}>I checked all {unconfirmed.length}</Button></CardAction>}
         </CardHeader>
         <CardContent className="flex flex-col">
-          {filled.map((f, i) => {
-            const ev = c.evidence?.[f], cf = c.conflicts?.[f]
-            return (
-              <div key={f}>
-                {i > 0 && <Separator />}
-                <div className="grid gap-x-4 gap-y-1 py-3 sm:grid-cols-[11rem_1fr_auto]">
-                  <div className="text-sm text-muted-foreground">{LABELS[f]}</div>
-                  <div className="min-w-0 text-sm">
-                    {editing === f ? (
-                      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); save({ [f]: value }) }}>
-                        <div className="flex-1"><FactInput id={"e-" + f} field={f} value={value} onChange={setValue} /></div>
-                        <Button type="submit" disabled={busy}>Save</Button>
-                        <Button type="button" variant="ghost" onClick={() => setEditing("")}>Cancel</Button>
-                      </form>
-                    ) : <div className="font-medium break-words">{c[f] || "Not known"}</div>}
-                    {cf && (
-                      <div className="mt-1 flex flex-wrap items-center gap-2">
-                        <span>The records disagree. Use:</span>
-                        {cf.map((v) => <Button key={v} size="sm" variant="outline" disabled={busy} onClick={() => save({ [f]: v })}>{v}</Button>)}
-                      </div>
-                    )}
-                    {ev?.quote && <div className="mt-1 break-words text-muted-foreground">“{ev.quote}”{ev.page ? `, page ${ev.page}` : ""}</div>}
-                    {ev?.problem && <div className="mt-1">{ev.rejected ? `Read as “${ev.rejected}” but not used: ` : "Check: "}{ev.problem}.</div>}
-                    {ev?.source ? <div className="mt-1 text-muted-foreground"><Link href={ev.url ?? ""}>{ev.source}</Link>{ev.date && `, ${day(ev.date)}`}{ev.confirmed && `. Confirmed ${day(ev.confirmed)}`}</div>
-                      : c.source === "register" && <div className="mt-1 text-muted-foreground">Imported jail register</div>}
-                  </div>
-                  {editing !== f && (
-                    <div className="flex gap-1">
-                      {unconfirmed.includes(f) && <Button size="sm" variant="secondary" disabled={busy} onClick={() => save({ [f]: c[f] })}>Confirm</Button>}
-                      <Button size="sm" variant="ghost" aria-label={`Edit ${LABELS[f]}`} onClick={() => { setEditing(f); setValue(c[f] ?? "") }}>Edit</Button>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )
-          })}
+          {used.map(factRow)}
+          {other.length > 0 && (
+            <Collapsible className="pt-2">
+              <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="-ml-2" />}><ChevronDown />Other details ({other.length})</CollapsibleTrigger>
+              <CollapsibleContent>{other.map(factRow)}</CollapsibleContent>
+            </Collapsible>
+          )}
           {!filled.length && <p className="text-sm text-muted-foreground">Nothing recorded yet.</p>}
           {extra.length > 0 && (
             <Collapsible className="pt-2">

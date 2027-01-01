@@ -13,9 +13,10 @@ export type Finding = {
 }
 export type Row = { case: Case; result: { status: Status; label: string; findings: Finding[]; days_in_custody: number | null } }
 export type CaseList = { as_of: string; statuses: Record<Status, string>; fields: string[]; cases: Row[] }
-export type Found = { results: CourtRecord[]; more: number; capped: boolean; left_out: { not_criminal: number; protected: number }; searched: string }
+export type Found = { results: CourtRecord[]; more: number; capped: boolean; left_out: { not_criminal: number; protected: number }; searched: string; failed: string[]; stopped: boolean }
+export type Progress = { done: number; total: number; now: string }
 export type Manual = { id: string; label: string; url: string; why: string; by: string[]; how: string }
-export type Sources = { courts: Record<string, string>; manual: Manual[] }
+export type Sources = { courts: Record<string, string>; manual: Manual[]; first: Record<string, string[]> }
 export type Settings = {
   providers: { id: string; label: string; url: string; custom_url: boolean }[]
   provider: string; model: string; base_url: string; has_key: boolean; ready: boolean; destination: string

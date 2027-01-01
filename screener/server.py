@@ -1,5 +1,5 @@
 """Local web app. Listens on this computer only."""
-import csv, io, json, mimetypes, pathlib, re, sys, threading, webbrowser
+import csv, io, json, mimetypes, pathlib, re, socket, sys, threading, webbrowser
 from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
@@ -62,6 +62,7 @@ def make_handler(store, port, settings):
         def route(self, post):
             if self.headers.get("Host") not in hosts or (post and self.headers.get("X-Screener") != "1"):
                 return self.send(403, {"error": "Refused."})
+            store.refresh()
             u = urlparse(self.path)
             q, path = parse_qs(u.query), u.path
             try:
@@ -87,7 +88,9 @@ def make_handler(store, port, settings):
             elif path == "/api/settings":
                 self.send(200, settings.public())
             elif path == "/api/sources":
-                self.send(200, dict(courts=search.COURTS, manual=search.MANUAL))
+                self.send(200, dict(courts=search.COURTS, manual=search.MANUAL, first=search.FIRST))
+            elif path == "/api/search/progress":
+                self.send(200, search.progress(q.get("job", [""])[0]))
             elif path == "/api/cases":
                 d = self.as_of(q)
                 self.send(200, dict(as_of=d.isoformat(), statuses=STATUSES, fields=FIELDS, cases=summary(store, d)))
@@ -114,7 +117,10 @@ def make_handler(store, port, settings):
                 self.send(200, dict(added=sum(not j for _, j in done), joined=sum(j for _, j in done), ignored=ignored))
             elif path == "/api/search":
                 d = json.loads(body)
-                self.send(200, search.run(d.get("source"), d.get("by"), str(d.get("q", ""))[:200], d.get("court") or "", d.get("years") or 3))
+                self.send(200, search.run(d.get("source"), d.get("by"), str(d.get("q", ""))[:200], d.get("court") or "", d.get("years") or 3, str(d.get("job") or "")))
+            elif path == "/api/search/cancel":
+                search.cancel(str(json.loads(body).get("job")))
+                self.send(200, {})
             elif path == "/api/records":
                 d = json.loads(body)
                 cid, joined = store.add(search.as_case(d.get("name"), d.get("results") or []), d.get("into") or None)
@@ -165,6 +171,17 @@ def make_handler(store, port, settings):
     return H
 
 
+class Server(ThreadingHTTPServer):
+    """Refuse a port that is already in use. Windows would otherwise let two copies share it and split the traffic."""
+    allow_reuse_address = False
+    daemon_threads = True
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def main(argv=None):
     import argparse
     p = argparse.ArgumentParser(prog="python -m screener", description="Find undertrial prisoners who may already qualify for release.")
@@ -187,7 +204,11 @@ def main(argv=None):
         sys.stdout.reconfigure(encoding="utf-8")
         sys.stdout.write(worklist_csv(summary(s, as_of)).decode("utf-8-sig").replace("\r\n", "\n"))
         return
-    srv = ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(Store(a.data), a.port, providers.Settings(pathlib.Path(a.data).with_name("settings.json"))))
+    try:
+        srv = Server(("127.0.0.1", a.port), None)
+    except OSError:
+        p.exit(1, f"Port {a.port} is already in use. The app may be open already: http://127.0.0.1:{a.port}/\nTo run a second copy, add --port {a.port + 1}\n")
+    srv.RequestHandlerClass = (make_handler(Store(a.data), a.port, providers.Settings(pathlib.Path(a.data).with_name("settings.json"))))
     url = f"http://127.0.0.1:{a.port}/"
     print(f"Open {url}   (Ctrl+C to stop)\nCases are kept in {a.data}", flush=True)
     threading.Thread(target=_warm_up, daemon=True).start()
