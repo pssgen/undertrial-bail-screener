@@ -2,6 +2,8 @@
 
 Finds people in Indian jails who are awaiting trial and may already qualify for release, shows the working, and drafts the application for a lawyer.
 
+> **Unfinished. Do not use it on real cases yet.** No lawyer has reviewed the rules, and it has only been tried on made-up cases.
+
 India held 371,440 undertrial prisoners at the end of 2024. That year jails identified 968 as eligible under the law that frees long-held undertrials, and superintendents moved 467 applications ([Prison Statistics India 2024, Table 7.4](https://www.ncrb.mha.gov.in/uploads/files/PSI-2024ason26022026.pdf)).
 
 **This is a screening aid, not legal advice.** It never says a person is ineligible. A lawyer checks every flag, and the court decides.
@@ -23,8 +25,8 @@ python -m screener samples/register.csv --as-of 01/01/2027 > worklist.csv
 
 To read charge sheets, pick one:
 
-- **On this computer:** install [Ollama](https://ollama.com), then `ollama pull qwen2.5-coder:7b`. Nothing leaves the machine. Slow without a GPU, text only, and more likely to make mistakes. Set `OLLAMA_MODEL` to use another model.
-- **Claude** (`claude-opus-5-6`): reads scans too. `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart`. The whole document goes to Anthropic, which needs 30-day retention for this model; if it declines a request, another Claude model may answer.
+- **On this computer:** install [Ollama](https://ollama.com), then `ollama pull qwen2.5-coder:7b`. Nothing leaves the machine. Text only and slow: about 5 minutes for the one-page sample on a laptop. In testing it copied the FIR's sections instead of the final charge; the app warned about the mismatch, but you must check. Set `OLLAMA_MODEL` to use another model.
+- **Claude** (`claude-opus-5-6`): reads scans too. This path has been tested against a simulated reply only, not the live service. `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart`. The whole document goes to Anthropic, which needs 30-day retention for this model; if it declines a request, another Claude model may answer.
 
 Screening and drafting need no AI.
 

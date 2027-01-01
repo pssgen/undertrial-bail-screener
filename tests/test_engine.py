@@ -125,6 +125,13 @@ def test_unconfirmed_ai_reading_is_never_likely():
     assert run(unconfirmed=["arrest_date"])["status"] == "arguable"
 
 
+@pytest.mark.parametrize("kw", [dict(sections="302 IPC"), dict(sections="420 IPC"), dict(arrest_date="01/02/2026", remand_date="")])
+def test_unconfirmed_ai_reading_is_never_a_negative_answer(kw):
+    assert run(**kw)["status"] in ("other_route", "not_yet", "upcoming")
+    r = run(**kw, unconfirmed=["sections"])
+    assert r["status"] == "not_sure" and any("not yet confirmed" in n for n in r["findings"][0]["needs"])
+
+
 @pytest.mark.parametrize("bad", ["31/02/2026", "??/01/2026", "2026", "05/2026", "01/01/2030"])
 def test_unreadable_dates_are_not_sure(bad):
     r = run(arrest_date=bad, remand_date="")

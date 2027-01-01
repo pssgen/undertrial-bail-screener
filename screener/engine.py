@@ -235,6 +235,8 @@ def screen(case, as_of=None):
             f.status = "not_sure"
         elif critical and f.status in ("likely", "overdue"):
             f.status = "arguable"
+        elif critical and f.status in ("upcoming", "not_yet", "other_route"):
+            f.status = "not_sure"   # a negative answer must never rest on facts nobody has confirmed
     findings.sort(key=lambda f: RANK[f.status])
     top = findings[0].status
     return dict(status=top, label=STATUSES[top], as_of=as_of.isoformat(), findings=[asdict(f) for f in findings], offences=off["rows"],
