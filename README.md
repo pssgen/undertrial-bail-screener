@@ -86,3 +86,7 @@ pip install -r requirements-dev.txt
 python -m pytest
 cd ui && npm install && npm run build   # rebuilds screener/static
 ```
+
+## License
+
+The code is under the [Apache License 2.0](LICENSE). Public court data, statute text and bundled third-party libraries keep their own terms.
