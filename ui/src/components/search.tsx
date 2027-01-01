@@ -1,30 +1,31 @@
 import { useEffect, useRef, useState } from "react"
 import { ChevronDown, SearchIcon, X } from "lucide-react"
-import { Link, Problem } from "@/components/bits"
+import { Problem } from "@/components/bits"
+import { ConfirmBar, RecordItem } from "@/components/records"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
-import { Checkbox } from "@/components/ui/checkbox"
-import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Progress, ProgressLabel, ProgressValue } from "@/components/ui/progress"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
-import { day, get, message, post, type CourtRecord, type Found, type Manual, type Progress as Done, type Sources } from "@/lib/api"
+import { get, message, post, type CourtRecord, type Found, type Manual, type Progress as Done, type Sources } from "@/lib/api"
 
 const BY = { name: "Name", fir: "FIR number", case: "Case number", cnr: "CNR" }
 const HINT = { name: "Full name of the arrested person", fir: "412/2025", case: "4657/2024", cnr: "16 letters and digits" }
 type By = keyof typeof BY
-type State = { busy: boolean; job?: string; stopping?: boolean; error?: string; found?: Found }
+type State = { busy: boolean; job?: string; stopping?: boolean; early?: CourtRecord[]; error?: string; found?: Found }
 const SOURCE = { hc: "High Court records", sc: "Supreme Court records" }
 type Src = keyof typeof SOURCE
 
-function Busy({ job, all, stopping, onStop }: { job: string; all: boolean; stopping?: boolean; onStop: () => void }) {
+export function Busy({ job, all, stopping, onStop, onFound }: { job: string; all: boolean; stopping?: boolean; onStop: () => void; onFound?: (r: CourtRecord[]) => void }) {
   const [p, setP] = useState<Done | null>(null)
+  const found = useRef(onFound)
+  useEffect(() => { found.current = onFound }, [onFound])
   useEffect(() => {
     if (!all) return
-    const t = setInterval(() => get<Done>("/api/search/progress?job=" + job).then((x) => x.total && setP(x)).catch(() => {}), 1000)
+    const t = setInterval(() => get<Done>("/api/search/progress?job=" + job).then((x) => { if (x.total) { setP(x); if (x.results.length) found.current?.(x.results) } }).catch(() => {}), 1000)
     return () => clearInterval(t)
   }, [job, all])
   return (
@@ -32,7 +33,7 @@ function Busy({ job, all, stopping, onStop }: { job: string; all: boolean; stopp
       {all && p ? (
         <Progress value={(100 * p.done) / p.total}>
           <ProgressLabel className="font-normal">{p.now ? `Searching ${p.now}` : "Searching"}</ProgressLabel>
-          <ProgressValue>{() => `${p.done} of ${p.total} High Courts`}</ProgressValue>
+          <ProgressValue>{() => `${Math.round((100 * p.done) / p.total)}%`}</ProgressValue>
         </Progress>
       ) : <Skeleton className="h-20 w-full rounded-lg" />}
       <Button className="self-start" variant="outline" size="sm" disabled={stopping} onClick={onStop}>{stopping ? "Stopping" : "Stop search"}</Button>
@@ -66,9 +67,6 @@ export function Search({ sources, into, onActive, onScreened, onDocument }: {
   const [done, setDone] = useState<{ by: By; q: string } | null>(null)
   const [state, setState] = useState<Partial<Record<Src, State>>>({})
   const [picked, setPicked] = useState<CourtRecord[]>([])
-  const [name, setName] = useState("")
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState("")
 
   const jobs = useRef<string[]>([])
   const stop = (job: string) => post("/api/search/cancel", { job }).catch(() => {})
@@ -87,19 +85,12 @@ export function Search({ sources, into, onActive, onScreened, onDocument }: {
   function go(e: React.FormEvent) {
     e.preventDefault()
     if (!q.trim()) return
-    setDone({ by, q }); setPicked([]); setError(""); setState({}); setName(into?.name ?? (by === "name" ? q.trim() : "")); onActive?.(true)
+    setDone({ by, q }); setPicked([]); setState({}); onActive?.(true)
     if (by !== "fir") (["hc", "sc"] as Src[]).forEach((s) => one(s, by, q))
   }
   function clear() { jobs.current.forEach(stop); setDone(null); setState({}); setPicked([]); setQ(""); onActive?.(false) }
   function toggle(r: CourtRecord, on: boolean) {
-    const next = on ? [...picked, r] : picked.filter((x) => x.id !== r.id)
-    setPicked(next)
-    if (!into && done?.by !== "name") setName(next[0]?.first_party ?? "")
-  }
-  async function screen() {
-    setSaving(true); setError("")
-    try { onScreened((await post<{ ids: string[] }>("/api/records", { name, results: picked, into: into?.id })).ids[0]) } catch (e) { setError(message(e)) }
-    setSaving(false)
+    setPicked(on ? [...picked, r] : picked.filter((x) => x.id !== r.id))
   }
   const busy = Object.values(state).some((s) => s?.busy)
   const manual = done ? sources.manual.filter((m) => m.by.includes(done.by)) : []
@@ -143,31 +134,16 @@ export function Search({ sources, into, onActive, onScreened, onDocument }: {
                 <div>
                   <h3 className="font-medium">{SOURCE[s]}</h3>
                   <p className="text-sm text-muted-foreground" role="status">
-                    {st.busy ? (court || s === "sc" ? "Searching. Usually under half a minute." : "Searching every High Court. This usually takes one to two minutes.") : f ? `${f.stopped ? "Stopped. " : ""}Searched ${f.searched}.` : "Not searched."}
+                    {st.busy ? (court || s === "sc" ? "Searching. Usually a few seconds." : "Searching every High Court. Newest orders appear first. The first time can take a minute or more.") : f ? `${f.stopped ? "Stopped. " : ""}Searched ${f.searched}.` : "Not searched."}
                   </p>
                 </div>
-                {st.busy && <Busy job={st.job!} all={s === "hc" && !court} stopping={st.stopping} onStop={() => { stop(st.job!); setState((x) => ({ ...x, [s]: { ...x[s]!, stopping: true } })) }} />}
+                {st.busy && <Busy job={st.job!} all={s === "hc" && !court} stopping={st.stopping} onFound={(early) => setState((x) => (x[s]?.job === st.job ? { ...x, [s]: { ...x[s]!, early } } : x))} onStop={() => { stop(st.job!); setState((x) => ({ ...x, [s]: { ...x[s]!, stopping: true } })) }} />}
                 {f && f.failed.length > 0 && <Problem>Could not search {f.failed.join(", ")}. Choose that court and try again.</Problem>}
                 {st.error && <><Problem>{st.error}</Problem><Button className="self-start" variant="outline" size="sm" onClick={() => one(s, done.by, done.q)}>Try again</Button></>}
                 {f && !f.results.length && !f.stopped && <p className="text-sm">No matching {s === "hc" ? "criminal case" : "judgment"} found here. Many cases never reach this court, so check the official pages below.</p>}
-                {f && f.results.length > 0 && (
+                {(f?.results ?? st.early ?? []).length > 0 && (
                   <ItemGroup className="gap-2">
-                    {f.results.map((r) => {
-                      const on = picked.some((x) => x.id === r.id)
-                      return (
-                        <Item key={r.id} variant="outline" className={on ? "border-primary" : ""} render={<label />}>
-                          <Checkbox className="self-start mt-0.5" checked={on} onCheckedChange={(c) => toggle(r, c === true)} aria-label={`This is the right case: ${r.title}`} />
-                          <ItemContent className="min-w-0">
-                            <ItemTitle className="w-auto break-words">{r.second_party ? `${r.first_party} v. ${r.second_party}` : r.title}</ItemTitle>
-                            <ItemDescription className="line-clamp-none">
-                              {[r.court, r.case_number, r.registered && `filed ${day(r.registered)}`, r.latest && `latest order ${day(r.latest)}`, r.outcome].filter(Boolean).join(" · ")}
-                              {r.cnr && <span className="block break-all">CNR {r.cnr}</span>}
-                            </ItemDescription>
-                            <span className="text-sm text-muted-foreground"><Link href={r.url}>Official source</Link> · <Link href={r.dataset_url}>Open dataset</Link> · seen {day(r.retrieved)}</span>
-                          </ItemContent>
-                        </Item>
-                      )
-                    })}
+                    {(f?.results ?? st.early!).map((r) => <RecordItem key={r.id} r={r} on={picked.some((x) => x.id === r.id)} onToggle={(on) => toggle(r, on)} />)}
                   </ItemGroup>
                 )}
                 {f && (f.more > 0 || f.capped || f.left_out.not_criminal > 0 || f.left_out.protected > 0) && (
@@ -181,16 +157,7 @@ export function Search({ sources, into, onActive, onScreened, onDocument }: {
             )
           })}
 
-          {picked.length > 0 && (
-            <div className="sticky bottom-4 z-10 flex flex-col gap-3 rounded-lg border bg-card p-4 shadow-lg">
-              <p className="text-sm">Names repeat. Check the court, dates and case before you go on.</p>
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-                {!into && <Field className="flex-1"><FieldLabel htmlFor="who">Name of the accused</FieldLabel><Input id="who" value={name} onChange={(e) => setName(e.target.value)} /></Field>}
-                <Button disabled={saving || !name.trim()} onClick={screen}>{saving && <Spinner />}{into ? "Add" : "This is the right person"} ({picked.length} {picked.length === 1 ? "record" : "records"})</Button>
-              </div>
-              {error && <Problem>{error}</Problem>}
-            </div>
-          )}
+          <ConfirmBar picked={picked} startName={done.by === "name" ? done.q.trim() : undefined} into={into} onScreened={onScreened} />
 
           <section className="flex flex-col gap-3">
             <div>

@@ -221,3 +221,20 @@ def test_a_port_in_use_is_refused():
             server.Server(("127.0.0.1", one.server_port), None)
     finally:
         one.server_close()
+
+
+def test_large_register_stays_quick(tmp_path):
+    import time
+    s = store(tmp_path)
+    rows = ["name,fir_number,police_station,sections,arrest_date,prior_conviction"] + [f"Person {i},{i}/2025,Kalpanapur,379 IPC,{1 + i % 28:02d}/03/2025,no" for i in range(5000)]
+    t = time.perf_counter()
+    for c in read_register("\n".join(rows).encode())[0]:
+        s.add(c)
+    first = server.case_list(s, ASOF)
+    assert time.perf_counter() - t < 12 and first["total"] == 5000 and len(first["cases"]) == server.PAGE
+    t = time.perf_counter()
+    again = server.case_list(s, ASOF, page=2)
+    assert time.perf_counter() - t < .5 and again["cases"][0] != first["cases"][0]
+    cid = first["cases"][0]["case"]["id"]
+    s.edit(cid, {"sections": "302 IPC"})
+    assert "other_route" in [f["status"] for f in server.screened(s, cid, ASOF)[1]["findings"]]   # an edit is never hidden by the cache

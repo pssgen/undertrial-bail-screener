@@ -30,6 +30,7 @@ class Store:
     def __init__(self, path):
         self.path = pathlib.Path(path)
         self.cases, self.seen = {}, None
+        self.index, self.screened = None, {}   # lookups rebuilt when cases change
         self.refresh()
 
     def _stamp(self):
@@ -41,6 +42,7 @@ class Store:
             if self._stamp() != self.seen:
                 self.cases = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
                 self.seen = self._stamp()
+                self.index, self.screened = None, {}
 
     def save(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -49,11 +51,18 @@ class Store:
         os.replace(tmp, self.path)
         self.seen = self._stamp()
 
+    @staticmethod
+    def key(c):
+        return (squash(c.get("name")), re.sub(r"\b0+(?=\d)", "", re.sub(r"\s", "", str(c.get("fir_number") or "")).lower()), squash(re.sub(r"(?i)\b(p\.?s\.?|police station)\b", "", str(c.get("police_station") or ""))))
+
     def match(self, new):
         """Same person in the same case: name, FIR number and police station must all agree."""
-        k = lambda c: (squash(c.get("name")), re.sub(r"\b0+(?=\d)", "", re.sub(r"\s", "", str(c.get("fir_number") or "")).lower()), squash(re.sub(r"(?i)\b(p\.?s\.?|police station)\b", "", str(c.get("police_station") or ""))))
-        want = k(new)
-        return next((i for i, c in self.cases.items() if all(want) and k(c) == want), None)
+        if self.index is None:
+            self.index = {}
+            for i, c in self.cases.items():
+                self.index.setdefault(self.key(c), i)
+        want = self.key(new)
+        return self.index.get(want) if all(want) else None
 
     def add(self, new, into=None):
         """Add a record, or join it to the same person's record (or to `into`, when the user says it belongs there).
@@ -65,8 +74,10 @@ class Store:
             if not cid:
                 cid = uuid.uuid4().hex[:8]
                 self.cases[cid] = {**dict.fromkeys(FIELDS, ""), **new, "id": cid}
+                self._changed(cid, added=True)
                 return cid, False
             c = self.cases[cid]
+            self._changed(cid)
             unconfirmed = set(c.get("unconfirmed") or [])
             evidence = dict(c.get("evidence") or {})
             for f in FIELDS:
@@ -91,9 +102,22 @@ class Store:
             c["source"] = ", ".join(dict.fromkeys(filter(None, [c.get("source"), new.get("source")])))
             return cid, True
 
+    def _changed(self, cid, added=False):
+        self.screened.pop(cid, None)
+        if not added:
+            self.index = None
+        elif self.index is not None:
+            self.index.setdefault(self.key(self.cases[cid]), cid)
+
+    def remove(self, cid):
+        with LOCK:
+            del self.cases[cid]
+            self._changed(cid)
+
     def edit(self, cid, changes):
         with LOCK:
             c = self.cases[cid]
+            self._changed(cid)
             for f, v in changes.items():
                 if f in FIELDS:
                     v, today = str(v).strip(), date.today().isoformat()

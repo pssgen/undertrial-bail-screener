@@ -15,7 +15,7 @@ pip install -r requirements.txt
 python -m screener
 ```
 
-Your browser opens the app. Search for a person or case, add a document, or import a jail register as CSV (`samples/register.csv` shows the columns). To screen a register without the app:
+Your browser opens the app. Search for a person or case, browse recent cases by state, add a document, or import a jail register as CSV (`samples/register.csv` shows the columns). To screen a register without the app:
 
 ```
 python -m screener samples/register.csv > worklist.csv
@@ -29,6 +29,10 @@ python -m screener samples/register.csv > worklist.csv
 | eCourts, High Court and Supreme Court case status, High Court order PDFs, police FIR pages, Indian Kanoon | Not searched, because they need a CAPTCHA, a form or a paid account. The app opens the page; you copy the page or save the file and add it |
 
 FIR numbers are not in the open records, so an FIR search always goes to the official pages. You confirm which match is the right person before anything is used. Records that appear to involve a child or a victim are left out, and so are orders the courts have withheld.
+
+**Browse by state** lists criminal cases from one High Court by order date, newest first, with no name needed. It covers High Court records only, not every arrest or district court case, and a person listed may not be in custody now. "Bail cases only" appears where the court gives bail its own case type; eight courts file bail under a general criminal heading, so it cannot be picked out there. Some courts' public data stops early (Punjab and Haryana, for example); the app shows the last date. A private person named beside the State is shown as "another", because they may be the complainant.
+
+**Speed.** The first look at a court fetches a small copy of its public records to your user cache folder, never the order text. Later searches read that copy. It refreshes daily and stays under 1.5 GB (`SCREENER_CACHE`, `SCREENER_CACHE_MB`).
 
 ## Reading documents
 
@@ -63,6 +67,17 @@ Open **AI settings**, choose a provider, paste a key, choose a model and test it
 ## Privacy
 
 Cases and API keys are stored unencrypted in `case-data/` on your computer, and git ignores that folder. Keys are never shown again or logged. The app accepts connections only from the same machine. Everything in `samples/` and `tests/` is invented. Never commit real case papers, results or screenshots; run `python tools/check_private.py` before each push.
+
+## Before putting this on a server
+
+The app is built for one person on one computer and has no sign-in, so **do not expose it to a network as it is**. A shared server would need:
+
+- **Sign-in**, with a check on every request that the case belongs to the user.
+- **Separate storage for each user.** Cases and AI settings now sit in one JSON file each, shared by everyone who can open the app. Use a database with a user on every row, encrypted, with backups and a deletion policy.
+- **Encrypted API keys**, held per user or per organisation. A custom base URL must be limited to approved addresses, or a user could make the server call internal systems.
+- **HTTPS and a production web server** in front, with request limits. The app accepts only local addresses, by design.
+- **Shared search state.** Progress and stop signals live in memory, so they work with one server process only. The public record cache holds no user data and can be shared.
+- **A privacy and legal review**, because it would hold many people's criminal case details in one place.
 
 ## Develop
 

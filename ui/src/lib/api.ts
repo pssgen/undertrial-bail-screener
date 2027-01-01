@@ -3,7 +3,7 @@ export type Evidence = { quote: string; page: number | null; problem: string; re
 export type Order = { date: string; judge: string; outcome: string }
 export type CourtRecord = {
   id?: string; title: string; case_number: string; court: string; cnr: string; registered: string; orders: Order[]; outcome: string
-  latest: string; retrieved: string; url: string; dataset_url: string; source: string; first_party?: string; second_party?: string; next_hearing?: string
+  latest: string; retrieved: string; url: string; dataset_url: string; source: string; first_party?: string; accused?: string; second_party?: string; next_hearing?: string
 }
 export type Case = Record<string, string> & {
   evidence?: Record<string, Evidence>; unconfirmed?: string[]; conflicts?: Record<string, string[]>; reader_notes?: string[]; records?: CourtRecord[]
@@ -12,11 +12,14 @@ export type Finding = {
   route: string; status: Status; title: string; rule: string; steps: string[]; needs: string[]; points: string[]; threshold_date: string | null
 }
 export type Row = { case: Case; result: { status: Status; label: string; findings: Finding[]; days_in_custody: number | null } }
-export type CaseList = { as_of: string; statuses: Record<Status, string>; fields: string[]; cases: Row[] }
+export type CaseList = { as_of: string; statuses: Record<Status, string>; fields: string[]; counts: Record<Status, number>; total: number; page: number; pages: number; cases: Listing[] }
+export type Listing = { case: { id: string; name: string; sections: string }; status: Status; label: string; days_in_custody: number | null; threshold_date: string | null }
 export type Found = { results: CourtRecord[]; more: number; capped: boolean; left_out: { not_criminal: number; protected: number }; searched: string; failed: string[]; stopped: boolean }
-export type Progress = { done: number; total: number; now: string }
+export type Progress = { done: number; total: number; now: string; results: CourtRecord[] }
 export type Manual = { id: string; label: string; url: string; why: string; by: string[]; how: string }
-export type Sources = { courts: Record<string, string>; manual: Manual[]; first: Record<string, string[]> }
+export type Sources = { courts: Record<string, string>; manual: Manual[]; first: Record<string, string[]>; places: Place[] }
+export type Place = { name: string; court: string; bail: boolean; note: string }
+export type Listed = { results: CourtRecord[]; total: number; page: number; pages: number; hidden: number; court: string; note: string; newest: string; searched: string }
 export type Settings = {
   providers: { id: string; label: string; url: string; custom_url: boolean }[]
   provider: string; model: string; base_url: string; has_key: boolean; ready: boolean; destination: string

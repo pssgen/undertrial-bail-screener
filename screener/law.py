@@ -1,6 +1,7 @@
 """Offence lookup: turn 'u/s 379/34 IPC' into offences with their maximum punishment."""
 import json, pathlib, re
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 DATA = pathlib.Path(__file__).parent / "data"
 
@@ -68,6 +69,7 @@ class Offence:
         return f"{self.section} {self.act}"
 
 
+@lru_cache(maxsize=4096)
 def parse_sections(text):
     """-> (list[(act, section)], list[str] of fragments that could not be read)
 
@@ -94,6 +96,7 @@ def parse_sections(text):
     return out, bad
 
 
+@lru_cache(maxsize=4096)
 def lookup(act, section):
     """Find the printed limbs. A bare parent section ('303') gathers every subsection, so it is never guessed."""
     o = Offence(act, section)

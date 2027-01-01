@@ -3,7 +3,7 @@ import csv, io, json, mimetypes, pathlib, re, socket, sys, threading, webbrowser
 from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
-from . import draft, extract, providers, search
+from . import browse, draft, extract, providers, records, search
 from .engine import RANK, STATUSES, parse_date, screen
 from .store import FIELDS, LOCK, Store, read_register
 
@@ -11,15 +11,37 @@ HERE = pathlib.Path(__file__).parent
 MAX_BODY = 30 * 1024 * 1024
 
 
+PAGE = 50
+
+
+def screened(store, cid, as_of):
+    """Screening result, kept until the case or the date changes, so a large register is not recalculated on every click."""
+    hit = store.screened.get(cid)
+    if not hit or hit[0] != as_of:
+        r = screen(store.cases[cid], as_of)
+        hit = store.screened[cid] = (as_of, r, (RANK[r["status"]], r["findings"][0]["threshold_date"] or "9999"))
+    return hit
+
+
 def summary(store, as_of):
-    rows = []
     with LOCK:
-        for c in store.cases.values():
-            r = screen(c, as_of)
-            f = r["findings"][0]
-            rows.append(dict(case=c, result=r, sort=(RANK[r["status"]], f["threshold_date"] or "9999")))
+        rows = [dict(case=c, result=h[1], sort=h[2]) for i, c in store.cases.items() for h in (screened(store, i, as_of),)]
     rows.sort(key=lambda r: r["sort"])
     return rows
+
+
+def case_list(store, as_of, status="", page=1):
+    """One page of the list, with only what the list shows."""
+    rows = summary(store, as_of)
+    counts = {s: 0 for s in STATUSES}
+    for r in rows:
+        counts[r["result"]["status"]] += 1
+    rows = [r for r in rows if not status or r["result"]["status"] == status]
+    pages = max(1, -(-len(rows) // PAGE))
+    page = min(max(1, page), pages)
+    slim = [dict(case={k: r["case"].get(k, "") for k in ("id", "name", "sections")}, status=r["result"]["status"], label=r["result"]["label"],
+                 days_in_custody=r["result"]["days_in_custody"], threshold_date=r["result"]["findings"][0]["threshold_date"]) for r in rows[(page - 1) * PAGE:page * PAGE]]
+    return dict(as_of=as_of.isoformat(), statuses=STATUSES, fields=FIELDS, counts=counts, total=sum(counts.values()), page=page, pages=pages, cases=slim)
 
 
 def safe_csv(v):
@@ -88,12 +110,14 @@ def make_handler(store, port, settings):
             elif path == "/api/settings":
                 self.send(200, settings.public())
             elif path == "/api/sources":
-                self.send(200, dict(courts=search.COURTS, manual=search.MANUAL, first=search.FIRST))
+                self.send(200, dict(courts=search.COURTS, manual=search.MANUAL, first=search.FIRST, places=browse.places()))
             elif path == "/api/search/progress":
                 self.send(200, search.progress(q.get("job", [""])[0]))
             elif path == "/api/cases":
-                d = self.as_of(q)
-                self.send(200, dict(as_of=d.isoformat(), statuses=STATUSES, fields=FIELDS, cases=summary(store, d)))
+                self.send(200, case_list(store, self.as_of(q), q.get("status", [""])[0], int(q.get("page", ["1"])[0])))
+            elif m := re.fullmatch(r"/api/cases/(\w+)", path):
+                with LOCK:
+                    self.send(200, dict(case=store.cases[m[1]], result=screened(store, m[1], self.as_of(q))[1]))
             elif path == "/api/worklist.csv":
                 self.send(200, worklist_csv(summary(store, self.as_of(q))), "text/csv", [("Content-Disposition", 'attachment; filename="worklist.csv"')])
             elif m := re.fullmatch(r"/api/cases/(\w+)/draft", path):
@@ -118,6 +142,9 @@ def make_handler(store, port, settings):
             elif path == "/api/search":
                 d = json.loads(body)
                 self.send(200, search.run(d.get("source"), d.get("by"), str(d.get("q", ""))[:200], d.get("court") or "", d.get("years") or 3, str(d.get("job") or "")))
+            elif path == "/api/browse":
+                d = json.loads(body)
+                self.send(200, browse.run(d.get("state"), d.get("from"), d.get("to"), bool(d.get("bail")), d.get("page") or 1, str(d.get("job") or "")))
             elif path == "/api/search/cancel":
                 search.cancel(str(json.loads(body).get("job")))
                 self.send(200, {})
@@ -162,7 +189,7 @@ def make_handler(store, port, settings):
                 self.send(200, dict(id=m[1]))
             elif m := re.fullmatch(r"/api/cases/(\w+)/delete", path):
                 with LOCK:
-                    del store.cases[m[1]]
+                    store.remove(m[1])
                     store.save()
                 self.send(200, {})
             else:
@@ -223,10 +250,11 @@ def main(argv=None):
 def _warm_up():
     """Load the slow libraries now, so the first search, reading and draft do not stall."""
     import docx, duckdb, pypdf  # noqa: F401
+    records.warm_up()
     docx.Document()
 
 
 def _memory():
     s = Store.__new__(Store)
-    s.cases = {}
+    s.cases, s.index, s.screened = {}, None, {}
     return s
