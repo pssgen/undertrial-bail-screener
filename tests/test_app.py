@@ -2,7 +2,7 @@ import io, json, pathlib, threading, urllib.error, urllib.request
 from datetime import date
 from http.server import ThreadingHTTPServer
 import docx, pytest
-from screener import draft, extract, server
+from screener import draft, extract, providers, server
 from screener.extract import Accused, ChargeSheet, Fact
 from screener.store import Store, read_register
 
@@ -23,7 +23,7 @@ def sheet(accused=None, **kw):
 
 def cases(cs):
     pages, bad = extract.document_text("x.txt", SHEET)
-    return extract.to_cases(cs, pages, bad, "x.txt")
+    return extract.to_cases(cs, pages, bad, dict(label="A paper or file you hold"))
 
 
 def text(blob):
@@ -53,32 +53,6 @@ def test_smudged_date_is_dropped():
 def test_fir_sections_mistaken_for_charge_are_pointed_out():
     c = cases(sheet(sections=F("303(2), 331(4) BNS")))[0]
     assert any("317(2) BNS" in n for n in c["reader_notes"]) and "317(2) BNS" in c["evidence"]["sections"]["problem"]
-
-
-def test_scan_is_refused_by_local_model():
-    with pytest.raises(extract.ReadError, match="scan"):
-        extract.read_local(["", " "], [1, 2])
-
-
-def test_long_document_is_refused_not_cut():
-    with pytest.raises(extract.ReadError, match="too long"):
-        extract.read_local(["word " * 20000], [])
-
-
-def test_claude_request_shape(monkeypatch):
-    """Runs the real SDK against a fake transport: checks the request we send and that the reply is parsed."""
-    import anthropic, httpx2
-    sent = {}
-
-    def handler(req):
-        sent.update(json.loads(req.content), beta=req.headers.get("anthropic-beta"))
-        return httpx2.Response(200, json=dict(id="m", type="message", role="assistant", model=extract.CLAUDE_MODEL, stop_reason="end_turn", stop_sequence=None,
-                               usage=dict(input_tokens=1, output_tokens=1), content=[dict(type="text", text=sheet().model_dump_json())]))
-    real = anthropic.Anthropic
-    monkeypatch.setattr(anthropic, "Anthropic", lambda: real(api_key="test", http_client=httpx2.Client(transport=httpx2.MockTransport(handler))))
-    c = extract.read("chargesheet.pdf", (ROOT / "samples/chargesheet.pdf").read_bytes(), "claude")[0]
-    assert c["name"] == "Ravi Testwala" and sent["model"] == "claude-opus-5-6" and sent["fallbacks"] == "default"
-    assert sent["output_config"]["format"]["type"] == "json_schema" and "server-side-fallback" in sent["beta"]
 
 
 # ---- register and joining records ----
@@ -164,7 +138,7 @@ def test_no_draft_without_a_flag(name):
 @pytest.fixture
 def url(tmp_path):
     srv = ThreadingHTTPServer(("127.0.0.1", 0), None)
-    srv.RequestHandlerClass = server.make_handler(store(tmp_path), srv.server_port)
+    srv.RequestHandlerClass = server.make_handler(store(tmp_path), srv.server_port, providers.Settings(tmp_path / 'settings.json'))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{srv.server_port}"
     srv.shutdown()
@@ -189,11 +163,16 @@ def test_server_round_trip(url):
     assert b"Asha Testwal" in call(url + "/api/worklist.csv")[1]
 
 
-def test_server_refuses_other_sites_and_unconsented_upload(url):
+def test_server_refuses_other_sites_and_paths_outside(url):
     assert call(url + "/api/cases", b"{}")[0] == 403
     assert call(url + "/api/cases", Host="evil.example")[0] == 403
-    code, body = call(url + "/api/chargesheet?engine=claude&name=a.txt", b"x", **{"X-Screener": "1"})
-    assert code == 400 and b"Anthropic" in body
+    for p in ("/../server.py", "/..%2fserver.py", "/../../case-data/settings.json"):
+        assert call(url + p)[0] == 404
+
+
+def test_reading_without_a_provider_explains_what_to_do(url):
+    code, body = call(url + "/api/document?name=a.txt", b"Some order text that is long enough", **{"X-Screener": "1"})
+    assert code == 400 and b"Settings" in body
 
 
 def test_spreadsheet_formula_is_defused():
@@ -205,3 +184,20 @@ def test_section_scan_stays_fast_on_a_long_document():
     t = time.perf_counter()
     extract.other_sections("379 IPC", ["1, 2, 3, 4/5/6 and 7 8 9 " * 50 + "\n"] * 200)
     assert time.perf_counter() - t < 2
+
+
+def test_edit_records_who_said_so(tmp_path):
+    s = store(tmp_path)
+    cid, _ = s.add(cases(sheet())[0])
+    s.edit(cid, {"arrest_date": "10/08/2025", "prior_conviction": "yes"})
+    ev = s.cases[cid]["evidence"]
+    assert ev["arrest_date"]["confirmed"] and "10/08/2025" in ev["arrest_date"]["quote"]
+    assert ev["prior_conviction"]["source"] == "Entered by you" and "arrest_date" not in s.cases[cid]["unconfirmed"]
+
+
+def test_evidence_stays_with_the_value_it_supports(tmp_path):
+    s = store(tmp_path)
+    cid, _ = s.add(dict(name="Ravi Testwala", sections="303(2) BNS"))
+    s.edit(cid, {"sections": "303(2) BNS"})
+    s.add(cases(sheet())[0], cid)
+    assert s.cases[cid]["evidence"]["sections"]["source"] == "Entered by you" and s.cases[cid]["conflicts"]["sections"]

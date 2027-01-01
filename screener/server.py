@@ -1,9 +1,9 @@
 """Local web app. Listens on this computer only."""
-import csv, io, json, pathlib, re, sys, webbrowser
+import csv, io, json, mimetypes, pathlib, re, sys, threading, webbrowser
 from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
-from . import draft, extract
+from . import draft, extract, providers, search
 from .engine import RANK, STATUSES, parse_date, screen
 from .store import FIELDS, LOCK, Store, read_register
 
@@ -38,7 +38,7 @@ def worklist_csv(rows):
     return out.getvalue().encode("utf-8-sig")
 
 
-def make_handler(store, port):
+def make_handler(store, port, settings):
     hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
 
     class H(BaseHTTPRequestHandler):
@@ -51,7 +51,7 @@ def make_handler(store, port):
             self.send_response(code)
             for k, v in (("Content-Type", ctype), ("Content-Length", str(len(body))), ("Cache-Control", "no-store"),
                          ("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "DENY"),
-                         ("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'"), *extra):
+                         ("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'"), *extra):
                 self.send_header(k, v)
             self.end_headers()
             self.wfile.write(body)
@@ -66,7 +66,9 @@ def make_handler(store, port):
             q, path = parse_qs(u.query), u.path
             try:
                 (self.post if post else self.get)(path, q)
-            except (extract.ReadError, draft.CannotDraft, ValueError) as e:
+            except extract.Choose as e:
+                self.send(200, {"choose": e.names})
+            except (extract.ReadError, providers.ProviderError, search.SearchError, draft.CannotDraft, ValueError) as e:
                 self.send(400, {"error": str(e)})
             except KeyError:
                 self.send(404, {"error": "That case is no longer here."})
@@ -78,8 +80,14 @@ def make_handler(store, port):
             self.route(True)
 
         def get(self, path, q):
-            if path == "/":
-                self.send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
+            f = (HERE / "static" / (path.lstrip("/") or "index.html")).resolve()
+            if f.is_relative_to(HERE / "static") and f.is_file():
+                kind = {".js": "text/javascript", ".css": "text/css", ".html": "text/html; charset=utf-8"}.get(f.suffix) or mimetypes.guess_type(f.name)[0]
+                self.send(200, f.read_bytes(), kind or "application/octet-stream")
+            elif path == "/api/settings":
+                self.send(200, settings.public())
+            elif path == "/api/sources":
+                self.send(200, dict(courts=search.COURTS, manual=search.MANUAL))
             elif path == "/api/cases":
                 d = self.as_of(q)
                 self.send(200, dict(as_of=d.isoformat(), statuses=STATUSES, fields=FIELDS, cases=summary(store, d)))
@@ -104,15 +112,38 @@ def make_handler(store, port):
                 with LOCK:
                     store.save()
                 self.send(200, dict(added=sum(not j for _, j in done), joined=sum(j for _, j in done), ignored=ignored))
-            elif path == "/api/chargesheet":
-                engine = q.get("engine", ["local"])[0]
-                if engine == "claude" and q.get("consent") != ["yes"]:
-                    raise ValueError("Tick the box first: reading with Claude sends the document to Anthropic.")
-                found = extract.read(unquote(q.get("name", ["file"])[0]), body, engine)
-                done = [store.add(c) for c in found]
+            elif path == "/api/search":
+                d = json.loads(body)
+                self.send(200, search.run(d.get("source"), d.get("by"), str(d.get("q", ""))[:200], d.get("court") or "", d.get("years") or 3))
+            elif path == "/api/records":
+                d = json.loads(body)
+                cid, joined = store.add(search.as_case(d.get("name"), d.get("results") or []), d.get("into") or None)
+                with LOCK:
+                    store.save()
+                self.send(200, dict(ids=[cid], joined=int(joined)))
+            elif path == "/api/document":
+                one = lambda k: q.get(k, [""])[0]
+                src = search.SOURCES.get(one("source"), search.SOURCES["upload"])
+                found = extract.read(one("name") or "pasted.txt", body, settings, src, one("pick"))
+                into = one("into") or None
+                if into and len(found) > 1:
+                    same = [c for c in found if extract.squash(c.get("name")) == extract.squash(store.cases[into].get("name"))]
+                    if len(same) != 1:
+                        raise ValueError("This document names several accused, and none clearly matches this case. Add it from the home page instead.")
+                    found = same
+                done = [store.add(c, into) for c in found]
                 with LOCK:
                     store.save()
                 self.send(200, dict(ids=[i for i, _ in done], joined=sum(j for _, j in done)))
+            elif path in ("/api/settings", "/api/settings/test", "/api/settings/models", "/api/settings/forget"):
+                d = {k: v for k, v in json.loads(body or b"{}").items() if k in ("provider", "model", "base_url", "key")}
+                what = path.rsplit("/", 1)[1]
+                if what == "test":
+                    return self.send(200, dict(message=providers.test(settings.resolve(d))))
+                if what == "models":
+                    return self.send(200, dict(models=providers.models(settings.resolve(d))))
+                settings.forget_key() if what == "forget" else settings.save(d)
+                self.send(200, settings.public())
             elif path == "/api/cases":
                 cid, _ = store.add({k: v for k, v in json.loads(body).items() if k in FIELDS})
                 with LOCK:
@@ -139,7 +170,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(prog="python -m screener", description="Find undertrial prisoners who may already qualify for release.")
     p.add_argument("register", nargs="?", help="screen this CSV register, print the worklist and exit")
     p.add_argument("--as-of", default="", help="screening date, day first (default: today)")
-    p.add_argument("--data", default=str(pathlib.Path.cwd() / "case-data" / "cases.json"), help="where the app keeps cases")
+    p.add_argument("--data", default=str(HERE.parent / "case-data" / "cases.json"), help="where the app keeps cases")
     p.add_argument("--port", type=int, default=8479)
     p.add_argument("--no-browser", action="store_true")
     a = p.parse_args(argv)
@@ -156,15 +187,22 @@ def main(argv=None):
         sys.stdout.reconfigure(encoding="utf-8")
         sys.stdout.write(worklist_csv(summary(s, as_of)).decode("utf-8-sig").replace("\r\n", "\n"))
         return
-    srv = ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(Store(a.data), a.port))
+    srv = ThreadingHTTPServer(("127.0.0.1", a.port), make_handler(Store(a.data), a.port, providers.Settings(pathlib.Path(a.data).with_name("settings.json"))))
     url = f"http://127.0.0.1:{a.port}/"
     print(f"Open {url}   (Ctrl+C to stop)\nCases are kept in {a.data}", flush=True)
+    threading.Thread(target=_warm_up, daemon=True).start()
     if not a.no_browser:
         webbrowser.open(url)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
+
+
+def _warm_up():
+    """Load the slow libraries now, so the first search, reading and draft do not stall."""
+    import docx, duckdb, pypdf  # noqa: F401
+    docx.Document()
 
 
 def _memory():

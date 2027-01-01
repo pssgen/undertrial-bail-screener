@@ -220,7 +220,7 @@ def screen(case, as_of=None):
     for f, vals in (case.get("conflicts") or {}).items():
         general.append(f"{f.replace('_', ' ')}: the records disagree ({' / '.join(map(str, vals))}). Check the original and correct the entry.")
     for f in case.get("unconfirmed") or []:
-        general.append(f"{f.replace('_', ' ')}: read by AI and not yet confirmed. Compare it with the page.")
+        general.append(f"{f.replace('_', ' ')}: not yet confirmed. Compare it with the source.")
     off_needs, date_needs = [], []
     convicted, others = tri(case.get("prior_conviction")), tri(case.get("other_cases"))
     off = read_offences(case, convicted is False, off_needs)

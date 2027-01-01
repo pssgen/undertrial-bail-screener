@@ -1,5 +1,6 @@
 """Cases on this computer, in one JSON file. Nothing here leaves the machine."""
 import csv, io, json, os, pathlib, re, threading, uuid
+from datetime import date
 
 FIELDS = ["name", "father_name", "prisoner_id", "prison", "court", "case_number", "fir_number", "fir_date", "police_station", "district", "state", "sections",
           "arrest_date", "remand_date", "out_of_custody", "chargesheet_filed", "chargesheet_date", "prior_conviction", "other_cases",
@@ -42,22 +43,28 @@ class Store:
         want = k(new)
         return next((i for i, c in self.cases.items() if all(want) and k(c) == want), None)
 
-    def add(self, new):
-        """Add a record, or join it to the same person's record. Differences are kept and shown, never overwritten."""
+    def add(self, new, into=None):
+        """Add a record, or join it to the same person's record (or to `into`, when the user says it belongs there).
+        Differences are kept and shown, never overwritten."""
         with LOCK:
-            cid = self.match(new)
+            if into and into not in self.cases:
+                raise KeyError(into)
+            cid = into or self.match(new)
             if not cid:
                 cid = uuid.uuid4().hex[:8]
                 self.cases[cid] = {**dict.fromkeys(FIELDS, ""), **new, "id": cid}
                 return cid, False
             c = self.cases[cid]
             unconfirmed = set(c.get("unconfirmed") or [])
+            evidence = dict(c.get("evidence") or {})
             for f in FIELDS:
                 old, val = c.get(f), new.get(f)
                 if not val:
                     continue
                 if not old:
                     c[f] = val
+                    if f in (new.get("evidence") or {}):
+                        evidence[f] = new["evidence"][f]
                     if f in (new.get("unconfirmed") or []):
                         unconfirmed.add(f)
                 elif f in KEY and not same_value(f, old, val):
@@ -65,7 +72,9 @@ class Store:
                 elif f in KEY and f not in (new.get("unconfirmed") or []):
                     unconfirmed.discard(f)   # an independent record agrees
             c["unconfirmed"] = sorted(unconfirmed)
-            c["evidence"] = {**(c.get("evidence") or {}), **(new.get("evidence") or {})}
+            c["evidence"] = {**(new.get("evidence") or {}), **evidence}   # evidence stays with the value it supports
+            seen = {(x.get("cnr") or x.get("title")) for x in c.get("records") or []}
+            c["records"] = (c.get("records") or []) + [x for x in new.get("records") or [] if (x.get("cnr") or x.get("title")) not in seen]
             c["reader_notes"] = list(dict.fromkeys((c.get("reader_notes") or []) + (new.get("reader_notes") or [])))
             c["source"] = ", ".join(dict.fromkeys(filter(None, [c.get("source"), new.get("source")])))
             return cid, True
@@ -75,7 +84,15 @@ class Store:
             c = self.cases[cid]
             for f, v in changes.items():
                 if f in FIELDS:
-                    c[f] = str(v).strip()
+                    v, today = str(v).strip(), date.today().isoformat()
+                    old = (c.get("evidence") or {}).get(f)
+                    if old and v == c.get(f):
+                        old.update(confirmed=today, problem="", rejected="")
+                    elif v:
+                        c.setdefault("evidence", {})[f] = dict(quote="", page=None, problem="", rejected="", source="Entered by you", url="", date=today)
+                    elif old:
+                        c["evidence"].pop(f)
+                    c[f] = v
                     (c.get("conflicts") or {}).pop(f, None)   # a person has looked at it and chosen
                     c["unconfirmed"] = [u for u in c.get("unconfirmed") or [] if u != f]
             return c

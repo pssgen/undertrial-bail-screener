@@ -1,4 +1,4 @@
 -r requirements.txt
 pytest
-reportlab      # only to rebuild the made-up sample PDFs
+reportlab      # only to rebuild the sample PDF
 pdfplumber     # only to rebuild the offence tables
