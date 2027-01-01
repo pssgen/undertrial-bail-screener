@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Undertrial bail screener</title>
+<style>
+:root{color-scheme:light dark;--bg:#f4f5f2;--card:#fff;--ink:#1d2521;--dim:#5b655f;--line:#d6dbd5;--accent:#1f5a46;
+--overdue:#a3261b;--likely:#1f5a46;--arguable:#8a5a00;--not_sure:#3f4fa3;--upcoming:#356073;--not_yet:#5b655f;--other_route:#5b655f}
+@media(prefers-color-scheme:dark){:root{--bg:#151a18;--card:#1e2522;--ink:#e6ebe7;--dim:#9aa69f;--line:#35403a;--accent:#7cc9a9;
+--overdue:#ff9a8c;--likely:#7cc9a9;--arguable:#e5b45a;--not_sure:#a9b5ff;--upcoming:#8fc3d9;--not_yet:#9aa69f;--other_route:#9aa69f}}
+*{box-sizing:border-box}
+body{margin:0;display:flex;flex-direction:column;height:100vh;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;padding:14px 20px;border-bottom:1px solid var(--line);background:var(--card)}
+h1{font-size:18px;margin:0;font-weight:600}
+h2{font-size:22px;margin:0;line-height:1.25}
+h3{font-size:14px;margin:18px 0 4px}
+.grow{flex:1}
+button,.btn{font:inherit;padding:7px 13px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);cursor:pointer;text-decoration:none;display:inline-block}
+button:hover,.btn:hover{border-color:var(--accent)}
+.primary{background:var(--accent);border-color:var(--accent);color:var(--card);font-weight:600}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+input,select,textarea{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);width:100%}
+input[type=checkbox]{width:auto}
+main{display:grid;grid-template-columns:minmax(300px,400px) 1fr;flex:1;min-height:0}
+#list{border-right:1px solid var(--line);padding:12px;overflow:auto}
+#detail{padding:22px 28px 60px;overflow:auto}
+#detail>*{max-width:860px}
+.group{font-size:13px;font-weight:600;margin:16px 4px 6px;display:flex;justify-content:space-between}
+.row{display:block;width:100%;text-align:left;margin-bottom:6px;padding:9px 12px}
+.row b{display:block;font-weight:600}.row span{color:var(--dim);font-size:13px;display:block}
+.row[aria-current=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.finding{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px 18px;margin:16px 0}
+.status{font-weight:600}
+.dim{color:var(--dim)}.small{font-size:13px}
+ul{margin:4px 0;padding-left:20px}li{margin:3px 0}
+.needs{border:1px solid var(--not_sure);border-radius:6px;padding:8px 12px;margin-top:12px}
+.needs h3{margin-top:0;color:var(--not_sure)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px 16px}
+label{font-size:13px;display:block}label input,label select{margin-top:2px;font-size:15px}
+.ev{font-size:12px;color:var(--dim);margin-top:3px;overflow-wrap:anywhere}
+.warn input,.warn select{border-color:var(--not_sure)}.warn .ev{color:var(--not_sure)}
+.ev button{font-size:12px;padding:1px 8px}
+dialog{border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);max-width:520px;width:calc(100% - 32px);padding:22px}
+dialog::backdrop{background:rgba(0,0,0,.45)}
+.bar{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px;align-items:center}
+#msg{padding:10px 20px;background:var(--card);border-bottom:1px solid var(--line)}#msg:empty{display:none}#msg.bad{color:var(--overdue)}
+.empty{max-width:560px;margin:8vh auto}
+@media(max-width:800px){body{height:auto}main{display:block}#list{border:0}#detail{padding:16px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Undertrial bail screener</h1>
+  <span class="dim small">Flags cases for a lawyer. It does not decide anyone's bail.</span>
+  <span class="grow"></span>
+  <label style="display:flex;gap:8px;align-items:center">Screen as of <input id="asof" type="date" style="width:auto;margin:0"></label>
+  <button id="addReg">Add register</button>
+  <button id="addCs">Read charge sheet</button>
+  <button id="addOne">Add by hand</button>
+  <a class="btn" id="csv" href="#">Export list</a>
+</header>
+<div id="msg" role="status"></div>
+<main><nav id="list" aria-label="Cases"></nav><section id="detail" aria-live="polite"></section></main>
+<input type="file" id="regFile" accept=".csv" hidden>
+<dialog id="cs"><form method="dialog">
+  <h2>Read a charge sheet</h2>
+  <p class="dim">AI copies out the names, sections and dates with the words they came from. You confirm each one before it counts.</p>
+  <label>Charge sheet (PDF or text)<input type="file" id="csFile" accept=".pdf,.txt"></label>
+  <h3>Read it with</h3>
+  <label><input type="radio" name="eng" value="local" checked style="width:auto"> A model on this computer. Nothing leaves it. Cannot read scans.</label>
+  <label><input type="radio" name="eng" value="claude" style="width:auto"> Claude. More accurate, and reads scans.</label>
+  <label id="consentRow" hidden style="margin-top:8px"><input type="checkbox" id="consent"> I understand this sends the whole document to Anthropic, which may keep it for 30 days, and I am allowed to share it.</label>
+  <div class="bar"><button class="primary" id="csGo" type="button">Read charge sheet</button><button>Cancel</button><span id="csBusy" class="dim"></span></div>
+</form></dialog>
+<script>
+const $=s=>document.querySelector(s);
+const el=(t,a={},...k)=>{const e=document.createElement(t);for(const[n,v]of Object.entries(a)){if(v==null||v===false)continue;n.startsWith("on")?e.addEventListener(n.slice(2),v):n in e&&n!=="list"?e[n]=v:e.setAttribute(n,v)}e.append(...k.flat().filter(x=>x!=null&&x!==false));return e};
+let data={cases:[],statuses:{}},cur=null,dirty=false;
+const LABELS={name:"Name",father_name:"Father's or spouse's name",prisoner_id:"Prisoner number",prison:"Jail",court:"Court",case_number:"Case number",fir_number:"FIR number",fir_date:"FIR date",police_station:"Police station",district:"District",state:"State",sections:"Sections charged",arrest_date:"Date of arrest",remand_date:"Date of first remand",out_of_custody:"Periods out of custody",chargesheet_filed:"Charge sheet filed?",chargesheet_date:"Charge sheet date",prior_conviction:"Ever convicted before?",other_cases:"Other cases pending?",accused_delay_days:"Days of delay caused by accused",bail_granted_date:"Date bail was granted",lawyer_max:"Maximum sentence, entered by lawyer",notes:"Notes"};
+const HINT={sections:"e.g. 457, 380 IPC",arrest_date:"dd/mm/yyyy",remand_date:"dd/mm/yyyy",fir_date:"dd/mm/yyyy",chargesheet_date:"dd/mm/yyyy",bail_granted_date:"dd/mm/yyyy, if any",out_of_custody:"01/02/2024 to 15/03/2024",lawyer_max:"e.g. 60 Excise Act = 3y"};
+const YN=["chargesheet_filed","prior_conviction","other_cases"];
+const day=s=>s?new Date(s+"T00:00").toLocaleDateString("en-IN",{day:"numeric",month:"short",year:"numeric"}):"";
+function say(t,bad){$("#msg").textContent=t||"";$("#msg").className=bad?"bad":""}
+async function api(path,opt){const r=await fetch(path,opt&&{method:"POST",headers:{"X-Screener":"1"},...opt});const j=await r.json().catch(()=>({error:"Something went wrong."}));if(!r.ok)throw Error(j.error);return j}
+const qs=()=>"as_of="+($("#asof").value||"");
+async function load(){data=await api("/api/cases?"+qs());$("#asof").value=data.as_of;$("#csv").href="/api/worklist.csv?"+qs();if(!data.cases.some(c=>c.case.id===cur))cur=data.cases[0]?.case.id||null;dirty=false;list();detail()}
+function leave(){return!dirty||(say("Save or discard your changes first.",true),false)}
+function list(){const n=$("#list");n.replaceChildren();
+ for(const[s,label]of Object.entries(data.statuses)){const g=data.cases.filter(c=>c.result.status===s);if(!g.length)continue;
+  n.append(el("div",{className:"group",style:`color:var(--${s})`},el("span",{},label),el("span",{},String(g.length))));
+  for(const r of g){const f=r.result.findings[0],c=r.case;
+   n.append(el("button",{className:"row","aria-current":c.id===cur?"true":null,onclick(){if(leave()){cur=c.id;say();list();detail()}}},el("b",{},c.name||"Name missing"),
+    el("span",{},`${c.sections||"Sections missing"} · ${r.result.days_in_custody==null?"custody dates missing":r.result.days_in_custody+" days in custody"}`),
+    el("span",{},f.title+(f.threshold_date&&["overdue","likely","upcoming","not_yet"].includes(s)?" · "+day(f.threshold_date):""))))}}}
+const ul=x=>el("ul",{},x.map(i=>el("li",{},i)));
+function detail(){const d=$("#detail");d.replaceChildren();const r=data.cases.find(c=>c.case.id===cur);
+ if(!r){d.append(el("div",{className:"empty"},el("h2",{},"No cases yet"),el("p",{},"Add a jail's custody register to screen everyone in it at once, or read a single charge sheet."),el("p",{className:"dim"},"The register is a CSV file. Only a name column is required; the more dates and sections it has, the more the screener can tell you. Try samples/register.csv, which is made up."),el("div",{className:"bar"},el("button",{className:"primary",onclick:()=>$("#regFile").click()},"Add register"))));return}
+ const c=r.case,res=r.result;
+ d.append(el("h2",{},c.name||"Name missing"),el("p",{className:"dim"},[c.prison,c.fir_number&&"FIR "+c.fir_number,c.police_station&&"PS "+c.police_station,c.court].filter(Boolean).join(" · ")));
+ for(const f of res.findings){const can=["overdue","likely","arguable"].includes(f.status);
+  d.append(el("article",{className:"finding"},el("div",{className:"status",style:`color:var(--${f.status})`},data.statuses[f.status]),
+   el("b",{},f.title),el("div",{className:"dim small"},"Rule: "+f.rule),
+   f.needs.length?el("div",{className:"needs"},el("h3",{},"Needed to be sure"),ul(f.needs)):null,
+   f.steps.length?[el("h3",{},"Dates and calculation"),ul(f.steps)]:null,
+   f.points.length?[el("h3",{},"For the lawyer to decide"),ul(f.points)]:null,
+   can?el("div",{className:"bar"},el("a",{className:"btn primary",href:`/api/cases/${c.id}/draft?route=${f.route}&${qs()}`},"Download draft application"),el("span",{className:"dim small"},"Word file, for a lawyer to check and sign.")):null))}
+ if(c.reader_notes?.length)d.append(el("h3",{},"The AI reader could not settle"),ul(c.reader_notes));
+ d.append(el("h3",{style:"font-size:17px;margin-top:28px"},"Facts"),c.source?el("p",{className:"dim small"},"From: "+c.source):null||"");
+ const g=el("form",{className:"grid",onsubmit:e=>{e.preventDefault();save()}});
+ for(const k of data.fields){const ev=c.evidence?.[k],un=c.unconfirmed?.includes(k),cf=c.conflicts?.[k];
+  const inp=YN.includes(k)?el("select",{name:k},[["","Not known"],["yes","Yes"],["no","No"]].map(([v,t])=>el("option",{value:v,selected:/^y/i.test(c[k]||"")?v==="yes":/^(n|0)/i.test(c[k]||"")?v==="no":v===""},t))):el("input",{name:k,value:c[k]||"",placeholder:HINT[k]||"",autocomplete:"off"});
+  inp.addEventListener("input",()=>{dirty=true;bar.hidden=false});
+  const box=el("div",{className:un||cf||ev?.problem?"warn":""},el("label",{},LABELS[k]||k,inp));
+  if(cf)box.append(el("div",{className:"ev"},"Records disagree: "+cf.join(" / ")+" ",...cf.map(v=>el("button",{type:"button",onclick:()=>edit({[k]:v})},"Use "+v))));
+  if(ev?.quote)box.append(el("div",{className:"ev"},`${ev.page?"Page "+ev.page:"Quoted"}: “${ev.quote}”`));
+  if(ev?.problem)box.append(el("div",{className:"ev"},(ev.rejected?`AI read “${ev.rejected}”, not used: `:"Check: ")+ev.problem+"."));
+  if(un&&!cf)box.append(el("div",{className:"ev"},el("button",{type:"button",onclick:()=>edit({[k]:c[k]})},"Confirm this matches the page")));
+  g.append(box)}
+ const bar=el("div",{className:"bar",hidden:true},el("button",{className:"primary",type:"button",onclick:save},"Save and screen again"),el("button",{type:"button",onclick:()=>{dirty=false;say();detail()}},"Discard changes"));
+ async function save(){const ch={};for(const[k,v]of new FormData(g))if(v!==(c[k]||"")&&!(YN.includes(k)&&!v&&!c[k]))ch[k]=v;await edit(ch)}
+ async function edit(ch){if(dirty&&Object.keys(ch).length===1){for(const[k,v]of new FormData(g))if(!(k in ch)&&v!==(c[k]||""))ch[k]=v}
+  try{await api("/api/cases/"+c.id,{body:JSON.stringify(ch)});say("Saved and screened again.");await load()}catch(e){say(e.message,true)}}
+ const rm=el("button",{type:"button",onclick:async()=>{if(rm.dataset.sure){await api(`/api/cases/${c.id}/delete`,{body:""});say("Case removed.");cur=null;await load()}else{rm.dataset.sure=1;rm.textContent="Remove permanently?"}}},"Remove case");
+ d.append(g,bar,el("div",{className:"bar",style:"margin-top:36px"},rm));d.scrollTop=0}
+$("#addReg").onclick=()=>leave()&&$("#regFile").click();
+$("#regFile").onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const r=await api("/api/register",{body:f});say(`${r.added} people added, ${r.joined} joined to existing records.`+(r.ignored.length?` Columns not understood: ${r.ignored.join(", ")}.`:""));await load()}catch(x){say(x.message,true)}e.target.value=""};
+$("#addOne").onclick=async()=>{if(!leave())return;const r=await api("/api/cases",{body:"{}"});cur=r.id;await load();$("#detail input")?.focus()};
+$("#addCs").onclick=()=>leave()&&$("#cs").showModal();
+document.querySelectorAll("[name=eng]").forEach(r=>r.onchange=()=>{$("#consentRow").hidden=r.value!=="claude"});
+$("#csGo").onclick=async()=>{const f=$("#csFile").files[0],eng=document.querySelector("[name=eng]:checked").value;if(!f)return $("#csBusy").textContent="Choose a file first.";
+ $("#csGo").disabled=true;$("#csBusy").textContent="Reading. A model on this computer can take several minutes.";
+ try{const r=await api(`/api/chargesheet?engine=${eng}&consent=${$("#consent").checked?"yes":"no"}&name=${encodeURIComponent(f.name)}`,{body:f});cur=r.ids[0];$("#cs").close();say(`${r.ids.length} accused read${r.joined?`, ${r.joined} joined to existing records`:""}. Confirm the facts below.`);await load();$("#csBusy").textContent=""}catch(x){$("#csBusy").textContent=x.message}
+ $("#csGo").disabled=false};
+$("#asof").onchange=()=>leave()&&load();
+load().catch(e=>say(e.message,true));
+</script>
+</body>
+</html>

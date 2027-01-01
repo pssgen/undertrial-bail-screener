@@ -1,0 +1,27 @@
+{
+ "source": "Hand-entered summary of special Acts. NOT taken from an official table: a lawyer must check each one against the Act before relying on it.",
+ "sections": {
+  "NDPS 20(b)(ii)(A)": [{"offence": "Cannabis, small quantity", "punishment": "Rigorous imprisonment up to 1 year, or fine, or both", "max_months": 12}],
+  "NDPS 20(b)(ii)(B)": [{"offence": "Cannabis, between small and commercial quantity", "punishment": "Rigorous imprisonment up to 10 years and fine", "max_months": 120}],
+  "NDPS 20(b)(ii)(C)": [{"offence": "Cannabis, commercial quantity", "punishment": "Rigorous imprisonment 10 to 20 years and fine", "max_months": 240}],
+  "NDPS 21(a)": [{"offence": "Manufactured drugs, small quantity", "punishment": "Rigorous imprisonment up to 1 year, or fine, or both", "max_months": 12}],
+  "NDPS 21(b)": [{"offence": "Manufactured drugs, intermediate quantity", "punishment": "Rigorous imprisonment up to 10 years and fine", "max_months": 120}],
+  "NDPS 21(c)": [{"offence": "Manufactured drugs, commercial quantity", "punishment": "Rigorous imprisonment 10 to 20 years and fine", "max_months": 240}],
+  "NDPS 22(a)": [{"offence": "Psychotropic substances, small quantity", "punishment": "Rigorous imprisonment up to 1 year, or fine, or both", "max_months": 12}],
+  "NDPS 22(b)": [{"offence": "Psychotropic substances, intermediate quantity", "punishment": "Rigorous imprisonment up to 10 years and fine", "max_months": 120}],
+  "NDPS 22(c)": [{"offence": "Psychotropic substances, commercial quantity", "punishment": "Rigorous imprisonment 10 to 20 years and fine", "max_months": 240}],
+  "ARMS 25(1B)(a)": [
+   {"offence": "Possessing a firearm without a licence (offence before 14 December 2019)", "punishment": "Imprisonment 1 to 3 years and fine", "max_months": 36},
+   {"offence": "Possessing a firearm without a licence (offence on or after 14 December 2019)", "punishment": "Imprisonment 2 to 5 years and fine", "max_months": 60}],
+  "POCSO 4": [{"offence": "Penetrative sexual assault", "punishment": "Imprisonment which may extend to imprisonment for life and fine", "max_months": null, "life_or_death": true}],
+  "POCSO 6": [{"offence": "Aggravated penetrative sexual assault", "punishment": "Rigorous imprisonment of 20 years to life, or death", "max_months": null, "life_or_death": true}],
+  "POCSO 8": [{"offence": "Sexual assault", "punishment": "Imprisonment 3 to 5 years and fine", "max_months": 60}],
+  "POCSO 10": [{"offence": "Aggravated sexual assault", "punishment": "Imprisonment 5 to 7 years and fine", "max_months": 84}],
+  "POCSO 12": [{"offence": "Sexual harassment of a child", "punishment": "Imprisonment up to 3 years and fine", "max_months": 36}],
+  "PMLA 4": [
+   {"offence": "Money laundering", "punishment": "Rigorous imprisonment 3 to 7 years and fine", "max_months": 84},
+   {"offence": "Money laundering where the scheduled offence is under the NDPS Act", "punishment": "Rigorous imprisonment 3 to 10 years and fine", "max_months": 120}],
+  "IT 66C": [{"offence": "Identity theft", "punishment": "Imprisonment up to 3 years and fine", "max_months": 36}],
+  "IT 66D": [{"offence": "Cheating by personation using a computer resource", "punishment": "Imprisonment up to 3 years and fine", "max_months": 36}]
+ }
+}

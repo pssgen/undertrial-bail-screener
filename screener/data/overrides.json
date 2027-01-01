@@ -1,0 +1,9 @@
+{
+ "_about": "Rows where the First Schedule's short description differs from the operative section. The section text governs (Explanatory Note 1 to the Schedule).",
+ "bns": {
+  "303(2)": [
+   {"offence": "Theft.", "punishment": "Imprisonment of either description for a term which may extend to three years, or fine, or both.", "max_months": 36, "life_or_death": false, "derived": false, "bailable": false, "court": "Any Magistrate.", "source": "BNS s.303(2), section text (the Schedule prints only the 5-year repeat-conviction term)"},
+   {"offence": "Theft, second or subsequent conviction under this section.", "punishment": "Rigorous imprisonment for not less than one year but which may extend to five years and fine.", "max_months": 60, "life_or_death": false, "derived": false, "bailable": false, "court": "Any Magistrate.", "source": "BNS s.303(2), section text"}
+  ]
+ }
+}

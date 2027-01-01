@@ -1,0 +1,4 @@
+anthropic>=2.25,<3
+pydantic>=2
+pypdf>=5
+python-docx>=1.1

@@ -1,0 +1,4 @@
+-r requirements.txt
+pytest
+reportlab      # only to rebuild the made-up sample PDFs
+pdfplumber     # only to rebuild the offence tables
