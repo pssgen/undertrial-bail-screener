@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react"
 import { ChevronLeft, ChevronRight, ListFilter } from "lucide-react"
-import { Problem } from "@/components/bits"
+import { Link, Problem } from "@/components/bits"
 import { ConfirmBar, RecordItem } from "@/components/records"
 import { Busy } from "@/components/search"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Field, FieldLabel } from "@/components/ui/field"
@@ -74,13 +75,21 @@ export function Browse({ places, onActive, onScreened }: { places: Place[]; onAc
           </div>
           {job && <Busy job={job} all={false} onStop={() => stop(job)} />}
           {error && <><Problem>{error}</Problem><Button className="self-start" variant="outline" size="sm" onClick={() => load(shown)}>Try again</Button></>}
-          {list && list.newest && list.newest < before(shown.to, 7) && (
+          {list && !list.usual && list.newest && list.newest < before(shown.to, 7) && (
             <div className="flex flex-wrap items-center gap-2 text-sm">
               <span>The public records for this court stop at {day(list.newest)}.</span>
               {!list.total && <Button size="sm" variant="outline" onClick={() => { const f = before(list.newest, 30); setFrom(f); setTo(list.newest); load({ ...shown, from: f, to: list.newest, page: 1 }) }}>Show the 30 days before that</Button>}
             </div>
           )}
-          {list && !list.total && !list.newest && <p className="text-sm">The public data has no recent records for this court. Use Search to open its official page.</p>}
+          {list && list.usual > 0 ? (
+            <Alert>
+              <AlertTitle>Most cases are missing from the public data</AlertTitle>
+              <AlertDescription>
+                It has {list.found.toLocaleString("en-IN")} {list.found === 1 ? "record" : "records"} of any kind from {list.court} for these dates. Going by the year before, about {list.usual.toLocaleString("en-IN")} would be usual.{" "}
+                <Link href="https://hcservices.ecourts.gov.in/">Look on the court's official page</Link>
+              </AlertDescription>
+            </Alert>
+          ) : list && !list.total && <p className="text-sm">{list.found ? `The public data has ${list.found.toLocaleString("en-IN")} ${list.found === 1 ? "record" : "records"} from this court for these dates, and none is a ${shown.bail ? "bail" : "criminal"} case.` : "The public data has no records from this court for these dates."}</p>}
           {list && list.results.length > 0 && <ItemGroup className="gap-2">{list.results.map((r) => (
             <RecordItem key={r.id} r={r} on={picked.some((x) => x.id === r.id)} onToggle={(on) => setPicked(on ? [...picked, r] : picked.filter((x) => x.id !== r.id))} />
           ))}</ItemGroup>}

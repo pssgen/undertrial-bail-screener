@@ -26,15 +26,15 @@ STATES = {
 }
 # How each court labels its criminal cases, from the case types in its own 2026 records: (bail types, other criminal types).
 # No bail pattern means the court files bail under a general criminal heading, so bail cannot be picked out.
-_CRL = r"CRI?L?\b|CRL|CRIL|CRM|W\.?P\.? ?\(?CRI?L|HCP|HABC"
+_CRL = r"CRI?L?\b|CRL|CRIL|CRM|W\.?P\.? ?\(?CRI?L|HCP|HABC|WPHC|TR\.? ?P\.? ?\(CRI?L|TRCRL|DEATH"
 TYPES = {
-    "9_13": (r"(NA)?BAILC?", r"NA\d|A482|CRL|CAPL|HABC|TACR"), "28_2": ("", _CRL), "27_1": (r"A?BA\b|CRMAB", r"APPLN|APEAL|APL|REVN|APPP|APPA|APPR|ALP|WPCR|CRI|CRMA"),
-    "19_16": (r"CRM ?\((A|M|DB|SB|NDPS)\)", r"CRM|CRR|CRAN?\b|CRA"), "22_18": (r"MCRCA?", r"CRA|CRMP|CRR|WPCR|ACQA"), "7_26": (r"BAIL", _CRL + r"|TR\.P\.\(CRL"),
-    "18_6": (r"BAIL|BA\b|AB\b", _CRL + r"|I\.?A\.? ?\(CRL"), "24_17": ("", r"CR\.|SCR\.A"), "2_5": (r"CRMPM|CR\.? ?MP ?\(M\)", r"CRM|CR\.?R|CR\.?A|CR\.|CRWP"),
-    "1_12": (r"BAIL", _CRL), "20_7": (r"(A\. ?)?B\. ?A\.", r"CR\.|W\.P\. ?\(CR"), "29_3": ("", _CRL), "32_4": (r"BAIL|B\.?A\b", _CRL + r"|OP ?\(CRL"),
-    "23_23": ("", r"MCRC|CRA|CRR|WPCR"), "33_10": ("", _CRL + r"|WP CRL"), "14_25": (r"BAIL|AB\b", _CRL + r"|MC ?\(CRI?L"), "17_21": (r"BA\b|AB\b", _CRL),
-    "21_11": (r"(AB|B)LAPL", r"CRL|CRA|WPCRL"), "10_8": ("", r"CR\."), "3_22": ("", r"CRM|CRA|CRR|CRWP"), "8_9": (r"CRLMB", r"CRL|SOSA|HC\b"),
-    "11_24": (r"BAIL", _CRL), "36_29": ("", _CRL), "16_20": (r"BA\b|AB\b|BAIL", _CRL), "5_15": (r"A?BA\d?", r"CRL|C528|C482|WPCRL|HABC|GA\b"),
+    "9_13": (r"(NA|A)?BAILC?", r"NA\d|NC413|A48[23]|A378|C372|CRL|CRRAD|CAPL|JAPL|GOVA|HABC|TACR"), "28_2": ("", _CRL), "27_1": (r"A?BA\b|CRMAB", r"APPLN|APEAL|APL|REVN|APPP|APPA|APPR|ALP|ALS|ACB|WPCR|CRI|CRMA"),
+    "19_16": (r"CRM ?\((A|M|DB|SB|NDPS)\)", r"CRM|CRR|CRAN?\b|CRA|WPA ?\(H\)"), "22_18": (r"MCRCA?", r"CRA|CRMP|CRR|WPCR|WPHC|ACQA|TPCR"), "7_26": (r"BAIL", _CRL + r"|MISC\. APPEAL ?\(PMLA"),
+    "18_6": (r"BAIL|BA\b|AB\b", _CRL + r"|I\.?A\.? ?\(CRL|CRAPL"), "24_17": ("", r"CR\.|SCR\.A"), "2_5": (r"CRMPM|CR\.? ?MP ?\(M\)", r"CRM|CR\.?R|CR\.?A|CR\.|CRWP"),
+    "1_12": (r"BAIL", _CRL + r"|CRA|CRR|REF ?\(CRL"), "20_7": (r"(A\. ?)?B\. ?A\.", r"CR\.|W\.P\. ?\(CR|ACQ\.|TR\.PET\.CRL"), "29_3": ("", _CRL), "32_4": (r"BAIL|B\.?A\b", _CRL + r"|OP ?\(CRL"),
+    "23_23": ("", r"MCRC|CRA|CRR|WPCR"), "33_10": ("", _CRL + r"|WP CRL|TCR"), "14_25": (r"BAIL|AB\b|MC ?\(BAIL", _CRL + r"|MC ?\(CRI?L"), "17_21": (r"BA\b|AB\b", _CRL),
+    "21_11": (r"(AB|B)LAPL", r"CRL|CRA|CRREV|JCRLA|WPCRL|TRPCRL"), "10_8": ("", r"CR\."), "3_22": ("", r"CRM|CRA|CRR|CRWP"), "8_9": (r"CRLMB", r"CRL|SOS[AR]|HC\b|CRW\b"),
+    "11_24": (r"BAIL", _CRL), "36_29": ("", _CRL), "16_20": (r"BA\b|AB\b|BAIL", _CRL + r"|WP ?\(C\) ?\(HC"), "5_15": (r"A?BA\d?", r"CRL|CRJ[AR]|CRMC|C528|C482|WPCRL|HABC|GA\b"),
 }
 
 
@@ -72,6 +72,12 @@ def _run(state, start, end, bail, page, job):
         keep = "not regexp_matches(title, ?, 'i')"
         base = "title is not null and decision_date >= ? and decision_date < ? and regexp_matches(title, ?, 'i')"
         params = [a, b + timedelta(days=1), pattern]
+        found = search.query(files, "decision_date >= ? and decision_date < ?", params[:2], "count(distinct coalesce(cnr, title)) as n", j)[0]["n"] if files else 0
+        usual = 0
+        if found < 300:   # few records: a small court, or missing data? Compare with the same court a year earlier
+            last = pick([a.year - 1])
+            year = search.query(last, "true", [], "count(distinct coalesce(cnr, title)) as n", j)[0]["n"] if last else 0
+            usual = round(year * ((b - a).days + 1) / 365)
         rows, total, hidden = [], 0, 0
         if files:
             n = search.query(files, base, params, f"count(distinct coalesce(cnr, title)) filter ({keep}) as n, count(distinct coalesce(cnr, title)) filter (not {keep}) as hidden", j,
@@ -97,5 +103,5 @@ def _run(state, start, end, bail, page, job):
         r["court"] = court
     results, _ = search.tidy(rows, "hc", "", "browse")
     results.sort(key=lambda r: r["latest"], reverse=True)
-    return dict(results=results, total=total, page=page, pages=-(-total // PAGE), hidden=hidden, court=COURTS[court] + " High Court", note=note,
+    return dict(results=results, total=total, page=page, pages=-(-total // PAGE), hidden=hidden, found=found, usual=usual if found < usual / 5 else 0, court=COURTS[court] + " High Court", note=note,
                 newest=newest.isoformat() if newest else "", searched=f"{COURTS[court]} High Court, {'bail cases' if bail else 'criminal cases'} with an order from {fmt(a)} to {fmt(b)}")

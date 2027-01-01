@@ -1,5 +1,5 @@
 """Search and eCourts page reading. All names and cases are invented; nothing here uses the network."""
-import json, pathlib
+import json, pathlib, re
 from datetime import date
 import duckdb, pytest
 from screener import browse, extract, records as rec, search, server
@@ -147,6 +147,29 @@ def test_browse_lists_criminal_cases_newest_first_and_pages(tmp_path, monkeypatc
     seen = [x["cnr"] for p in (1, 2, 3) for x in browse.run("Delhi", "2026-12-01", "2026-12-31", page=p)["results"]]
     assert len(seen) == len(set(seen)) == 61
     assert browse.run("Delhi", "2026-12-01", "2026-12-31", True)["total"] == 60
+
+
+# Case types that really occur in each court's 2026 records: (court, type, is it criminal, is it bail)
+@pytest.mark.parametrize("court,kind,criminal,bail", [
+    ("9_13", "ABAIL", 1, 1), ("9_13", "BAIL", 1, 1), ("9_13", "NABAIL", 1, 1), ("9_13", "JAPL", 1, 0), ("9_13", "WRIC", 0, 0), ("9_13", "A227", 0, 0), ("9_13", "A482", 1, 0),
+    ("32_4", "Bail Appl.", 1, 1), ("32_4", "Crl.MC", 1, 0), ("32_4", "OP(Crl.)", 1, 0), ("32_4", "WP(Crl.)", 1, 0), ("32_4", "WP(C)", 0, 0), ("32_4", "CRP", 0, 0),
+    ("27_1", "BA", 1, 1), ("27_1", "ABA", 1, 1), ("27_1", "CRMAB", 1, 1), ("27_1", "CRA", 0, 0), ("19_16", "CRM (NDPS)", 1, 1), ("19_16", "WPA(H)", 1, 0), ("19_16", "WPA", 0, 0),
+    ("21_11", "ABLAPL", 1, 1), ("21_11", "JCRLA", 1, 0), ("5_15", "CRJA", 1, 0), ("3_22", "CR", 0, 0), ("3_22", "CRM-M", 1, 0), ("7_26", "W.P.(CRL)", 1, 0), ("18_6", "AB", 1, 1),
+])
+def test_case_types(court, kind, criminal, bail):
+    b, other = browse.TYPES[court]
+    hit = lambda *p: any(x and re.match(rf"\s*({x})", f"{kind}/1/2026 of A Vs B", re.I) for x in p)
+    assert hit(b, other) == bool(criminal) and hit(b) == bool(bail)
+
+
+@pytest.mark.parametrize("before,now,missing", [(3650, 2, True), (100, 8, False), (0, 0, False)])
+def test_thin_data_is_told_apart_from_a_small_court(tmp_path, monkeypatch, before, now, missing):
+    (tmp_path / "court=7_26").mkdir()
+    for y, n in ((2025, before), (2026, now)):
+        duckdb.connect().execute(f"copy (select 'W.P.(C)/' || i || '/2026 of A Vs B' title, 'K' || i cnr, timestamp '{y}-12-10' decision_date from range({n}) t(i)) to '{(tmp_path / f'court=7_26/{y}.parquet').as_posix()}' (format parquet)")
+    monkeypatch.setattr(rec, "listing", lambda b, y: [(f"./court=7_26/{y}.parquet", "v1")] if y in (2025, 2026) else [])
+    r = browse.run("Delhi", "2026-12-01", "2026-12-30")
+    assert r["total"] == 0 and r["found"] == now and (r["usual"] > 0) == missing
 
 
 def test_browse_explains_what_it_cannot_do():

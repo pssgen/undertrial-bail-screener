@@ -19,7 +19,7 @@ export type Progress = { done: number; total: number; now: string; results: Cour
 export type Manual = { id: string; label: string; url: string; why: string; by: string[]; how: string }
 export type Sources = { courts: Record<string, string>; manual: Manual[]; first: Record<string, string[]>; places: Place[] }
 export type Place = { name: string; court: string; bail: boolean; note: string }
-export type Listed = { results: CourtRecord[]; total: number; page: number; pages: number; hidden: number; court: string; note: string; newest: string; searched: string }
+export type Listed = { results: CourtRecord[]; total: number; page: number; pages: number; hidden: number; found: number; usual: number; court: string; note: string; newest: string; searched: string }
 export type Settings = {
   providers: { id: string; label: string; url: string; custom_url: boolean }[]
   provider: string; model: string; base_url: string; has_key: boolean; ready: boolean; destination: string
